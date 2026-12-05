@@ -9,7 +9,7 @@ estimatedDiff: 225
 estimatedFiles: 4
 created: 2026-12-04
 independentStream: recent-refresh
-dependsOn: [T-2080]
+dependsOn: [T-2080, T-2096]
 touchesFiles: [web/src/views/adminScheduleRunners.ts, web/src/views/adminScheduleRunners.test.ts, web/src/views/useAdminSchedule.ts, web/src/views/useAdminSchedule.test.ts]
 plannerNote: P7 · T-2079 Follow-up (Round 1 MINOR) — 재수집 조회가 인원 변경 · unmount 뒤에도 돌아 이전 인원 결과를 덮어쓰는 결함 수정
 ---
@@ -32,8 +32,13 @@ issue-still-relevant 확인: origin/main `4777659e` 의 `web/src/views/adminSche
 - 취소는 화면에서 조회만 멈춘다. 서버의 재수집 실행은 계속된다. 바뀐 인원으로 바로 다시 시작하면 서버가 409 를 줄 수 있고, 이것은 기존 오류 표시 경로로 보인다 (새 문구를 만들지 않는다).
 - `useAdminSchedule` 은 `useRef` 로 실행 세대 번호를 둔다. `handleReevalTrigger` 는 호출 시점의 세대를 잡아 `isCancelled: () => ref.current !== captured` 를 넘긴다. `handlePersonChange` 는 인원이 실제로 바뀔 때 세대를 올린다 (같은 인원을 다시 고르면 올리지 않는다 — 기존 결과 유지 분기와 같은 조건). unmount 는 `useEffect` cleanup 에서 세대를 올린다.
 
+## Split note (2026-12-05)
+
+첫 실행에서 executor 가 task-too-large 로 멈췄다. 필수 `isCancelled` 때문에 deps 를 cast 하는 harness 두 곳 (`web/src/views/AdminView.test.tsx`, `web/src/views/AdminView.recent-deletion-contract.test.ts`) 에도 `isCancelled: () => false` 가 필요해 6 파일이 됐다. 이 두 harness 변경은 T-2096 (pre-slice) 으로 분리했다. 이 task 는 T-2096 머지 뒤 남은 4 파일만 바꾼다. 작동하는 전체 구현이 `docs/progress/details/T-2095-wip.patch` 에 있다 — 앞의 두 hunk (AdminView harness) 는 T-2096 이 이미 반영하므로 빼고 나머지 4 파일 hunk 만 적용한다.
+
 ## Required Reading
 
+- `docs/progress/details/T-2095-wip.patch` 25 행 이후 (4 파일 hunk — 첫 실행의 작동 구현, 그대로 적용 가능)
 - `docs/tasks/T-2079-recent-refresh-web-polling.md` §Follow-ups (첫 두 항목)
 - `docs/tasks/T-2080-recent-refresh-person-options-wiring.md` §Acceptance Criteria (인원 변경 시 결과 비움)
 - `web/src/views/adminScheduleRunners.ts` `187 ~ 310 행` (`ReEvaluationDeps` · `pollRefreshResult` · `runReEvaluate`)
@@ -52,7 +57,7 @@ issue-still-relevant 확인: origin/main `4777659e` 의 `web/src/views/adminSche
 - [ ] hook (`useAdminSchedule.test.ts`): `runReEvaluateMock` 이 받은 `deps.isCancelled` 가 (a) 발사 직후에는 false, (b) 다른 인원으로 바꾼 뒤에는 true, (c) 같은 인원을 다시 고른 뒤에는 false 임을 각 1 test 로 확인한다. 두 번째 발사가 받은 `isCancelled` 는 첫 발사가 취소된 뒤에도 false 다.
 - [ ] unmount cleanup 은 static render harness 에서 effect 가 돌지 않아 test 로 확인할 수 없다. cleanup 본문은 세대 증가 한 줄로만 두고, 그 사실을 test 파일 주석 한 줄로 남긴다.
 - [ ] `pnpm --filter web test` (vitest) 와 루트 `pnpm lint && pnpm build && pnpm test` 가 통과한다. `pnpm test:cov` 통과 (line ≥ 80% / function ≥ 80%).
-- [ ] 변경 파일은 `touchesFiles` 4 개뿐이다 (`git diff --stat`).
+- [ ] 변경 파일은 `touchesFiles` 4 개뿐이다 (`git diff --stat`). AdminView harness 두 곳은 T-2096 이 이미 바꿨으므로 건드리지 않는다.
 
 ## Out of Scope
 
@@ -61,6 +66,7 @@ issue-still-relevant 확인: origin/main `4777659e` 의 `web/src/views/adminSche
 - 서버 쪽 재수집 실행의 취소 API. 서버 실행은 계속된다.
 - `AdminView.tsx` 와 `ReEvaluationTriggerPanel` — hook 반환 표면 (16 심볼) 은 바꾸지 않는다.
 - `docs/requirements.md` REQ-041 재판정.
+- `web/src/views/AdminView.test.tsx` · `web/src/views/AdminView.recent-deletion-contract.test.ts` harness 의 `isCancelled` 추가 (T-2096).
 
 ## Suggested Sub-agents
 

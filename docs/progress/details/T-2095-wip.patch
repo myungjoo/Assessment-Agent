@@ -1,0 +1,349 @@
+diff --git a/web/src/views/AdminView.recent-deletion-contract.test.ts b/web/src/views/AdminView.recent-deletion-contract.test.ts
+index 95b7153d..cb165c9c 100644
+--- a/web/src/views/AdminView.recent-deletion-contract.test.ts
++++ b/web/src/views/AdminView.recent-deletion-contract.test.ts
+@@ -168,6 +168,7 @@ async function fireReEvaluate(personId: string, days: number): Promise<WebFire |
+     get: async () => ({ running: false, result: null }),
+     wait: async () => undefined,
+     setResult: () => undefined,
++    isCancelled: () => false,
+     describeError: () => '',
+     submitting: false,
+     setSubmitting: () => {},
+diff --git a/web/src/views/AdminView.test.tsx b/web/src/views/AdminView.test.tsx
+index 8be4c987..40835fa8 100644
+--- a/web/src/views/AdminView.test.tsx
++++ b/web/src/views/AdminView.test.tsx
+@@ -4730,6 +4730,7 @@ describe('AdminView — onTrigger 실 POST 재평가 (T-0886 runReEvaluate)', ()
+       }),
+       wait: async () => undefined,
+       setResult: () => undefined,
++      isCancelled: () => false,
+       describeError: (e: unknown) => {
+         if (e instanceof ApiError) {
+           return e.status === 0
+diff --git a/web/src/views/adminScheduleRunners.test.ts b/web/src/views/adminScheduleRunners.test.ts
+index 2cbd43d2..c6e7d4e8 100644
+--- a/web/src/views/adminScheduleRunners.test.ts
++++ b/web/src/views/adminScheduleRunners.test.ts
+@@ -171,6 +171,7 @@ interface ReEvalHarness {
+   setSubmitting: ReturnType<typeof vi.fn>;
+   setError: ReturnType<typeof vi.fn>;
+   setResult: ReturnType<typeof vi.fn>;
++  isCancelled: ReturnType<typeof vi.fn>;
+ }
+ // 재평가 deps 주입 harness — POST 발사 primitive 와 setter 를 spy 로 갈아끼워 러너 본체만 관측한다
+ // (위 apply harness 동형. 재평가는 message setter 가 없고 submitting 슬롯을 쓴다).
+@@ -188,6 +189,8 @@ function reEvalHarness(
+   const setSubmitting = vi.fn();
+   const setError = vi.fn();
+   const setResult = vi.fn();
++  // 기본은 취소되지 않은 실행(T-2095). 취소 test 는 mockReturnValue 로 시점을 바꾼다.
++  const isCancelled = vi.fn(() => false);
+   return {
+     post,
+     get,
+@@ -195,6 +198,7 @@ function reEvalHarness(
+     setSubmitting,
+     setError,
+     setResult,
++    isCancelled,
+     deps: {
+       post,
+       get,
+@@ -204,6 +208,7 @@ function reEvalHarness(
+       setSubmitting,
+       setError,
+       setResult,
++      isCancelled,
+     },
+   };
+ }
+@@ -393,6 +398,90 @@ describe('adminScheduleRunners — runReEvaluate (T-1870 경계 spec)', () => {
+   });
+ });
+ 
++// T-2095 — 인원 변경 · unmount 로 취소된 실행은 조회를 멈추고 결과 · 오류를 올리지 않는다.
++describe('adminScheduleRunners — runReEvaluate 취소 (T-2095)', () => {
++  it('POST 직후 취소되면 조회하지 않고 결과 · 오류를 올리지 않으며 진행만 되돌린다', async () => {
++    const h = reEvalHarness();
++    h.isCancelled.mockReturnValue(true);
++    await runReEvaluate(PERSON_ID, DAYS, h.deps);
++    expect(h.post).toHaveBeenCalledTimes(1);
++    expect(h.get).not.toHaveBeenCalled();
++    expect(h.setResult.mock.calls).toEqual([[undefined]]); // 시작 정리 1 회뿐
++    expect(h.setError.mock.calls).toEqual([[undefined]]);
++    expect(h.setSubmitting.mock.calls).toEqual([[true], [false]]);
++  });
++  it('조회 중(running: true 응답 뒤) 취소되면 더 조회하지 않는다', async () => {
++    const h = reEvalHarness();
++    h.get.mockResolvedValue({ running: true, result: null });
++    h.get.mockImplementationOnce(async () => ({ running: true, result: null }));
++    h.get.mockImplementationOnce(async () => {
++      h.isCancelled.mockReturnValue(true);
++      return { running: true, result: null };
++    });
++    await runReEvaluate(PERSON_ID, DAYS, h.deps);
++    expect(h.get).toHaveBeenCalledTimes(2);
++    expect(h.setResult.mock.calls).toEqual([[undefined]]);
++    expect(h.setError.mock.calls).toEqual([[undefined]]);
++    expect(h.setSubmitting.mock.calls).toEqual([[true], [false]]);
++  });
++  it('대기 중 취소되면 다음 조회를 보내지 않는다', async () => {
++    const h = reEvalHarness();
++    h.get.mockResolvedValueOnce({ running: true, result: null });
++    h.wait.mockImplementationOnce(async () => undefined);
++    h.wait.mockImplementationOnce(async () => {
++      h.isCancelled.mockReturnValue(true);
++    });
++    await runReEvaluate(PERSON_ID, DAYS, h.deps);
++    expect(h.get).toHaveBeenCalledTimes(1);
++    expect(h.setResult.mock.calls).toEqual([[undefined]]);
++  });
++  it('마지막 조회가 결과를 받은 직후 취소되면 그 결과를 올리지 않는다 (인원 A 결과가 B 화면에 남는 결함 회귀)', async () => {
++    const h = reEvalHarness();
++    h.get.mockImplementationOnce(async () => {
++      h.isCancelled.mockReturnValue(true);
++      return { running: false, result: REFRESH_RESULT };
++    });
++    await runReEvaluate(PERSON_ID, DAYS, h.deps);
++    expect(h.setResult).not.toHaveBeenCalledWith(REFRESH_RESULT);
++    expect(h.setResult.mock.calls).toEqual([[undefined]]);
++    expect(h.setError.mock.calls).toEqual([[undefined]]);
++    expect(h.setSubmitting.mock.calls).toEqual([[true], [false]]);
++  });
++  it('조회 실패가 누적되는 도중 취소되면 포기 문구를 올리지 않는다_n', async () => {
++    const h = reEvalHarness();
++    h.get.mockRejectedValue(BOOM);
++    h.get.mockRejectedValueOnce(BOOM);
++    h.get.mockImplementationOnce(async () => {
++      h.isCancelled.mockReturnValue(true);
++      throw BOOM;
++    });
++    await runReEvaluate(PERSON_ID, DAYS, h.deps);
++    expect(h.get).toHaveBeenCalledTimes(2);
++    expect(h.setError.mock.calls).toEqual([[undefined]]);
++    expect(h.setError).not.toHaveBeenCalledWith(
++      expect.stringContaining(REFRESH_POLL_LOST_TEXT),
++    );
++  });
++  it('결과가 null(서버 재시작)인 응답 직후 취소되면 확인 불가 문구도 올리지 않는다_n', async () => {
++    const h = reEvalHarness();
++    h.get.mockImplementationOnce(async () => {
++      h.isCancelled.mockReturnValue(true);
++      return { running: false, result: null };
++    });
++    await runReEvaluate(PERSON_ID, DAYS, h.deps);
++    expect(h.setError).not.toHaveBeenCalledWith(REFRESH_RESULT_LOST_TEXT);
++    expect(h.setError.mock.calls).toEqual([[undefined]]);
++  });
++  it('POST 가 실패하면 취소 여부와 무관하게 오류를 올린다_n', async () => {
++    const h = reEvalHarness({ reject: true });
++    h.isCancelled.mockReturnValue(true);
++    await runReEvaluate(PERSON_ID, DAYS, h.deps);
++    expect(h.setError).toHaveBeenLastCalledWith(describeError(BOOM));
++    expect(h.get).not.toHaveBeenCalled();
++    expect(h.setSubmitting.mock.calls).toEqual([[true], [false]]);
++  });
++});
++
+ describe('adminScheduleRunners — AdminView 재수출 identity (T-1869 경계 spec)', () => {
+   it('AdminView 재수출본과 직접 import 본이 동일 함수 참조다 (negative ⑦ — 재선언·래핑으로 갈리지 않음)', () => {
+     expect(reexportedRunApply).toBe(runApply);
+diff --git a/web/src/views/adminScheduleRunners.ts b/web/src/views/adminScheduleRunners.ts
+index 74ad9ac7..e77c8234 100644
+--- a/web/src/views/adminScheduleRunners.ts
++++ b/web/src/views/adminScheduleRunners.ts
+@@ -240,23 +240,41 @@ export interface ReEvaluationDeps {
+   setSubmitting: (next: boolean) => void;
+   setError: (next: string | undefined) => void;
+   setResult: (next: RecentRefreshResult | undefined) => void;
++  // 화면이 이 실행의 결과를 더 받지 않는지(인원 변경 · unmount). true 면 조회를 멈추고 결과 · 오류를
++  // 올리지 않는다. 필수 — 소비처가 빠뜨리면 컴파일이 실패해야 다른 인원의 결과가 남는 결함이 재발하지 않는다.
++  isCancelled: () => boolean;
+ }
+ 
++// 조회가 취소로 끝났음을 결과 없음(null)과 구분하는 표지.
++const POLL_CANCELLED = Symbol('poll-cancelled');
++
+ // 실행이 끝날 때까지 상태를 조회한다. 실행 시간은 좌표 수에 비례해 상한을 두지 않고, 연속 조회 실패만 포기 조건이다.
++// 매 대기 · 매 조회 직후 취소를 확인해 취소됐으면 더 조회하지 않는다(서버 실행은 계속된다).
+ async function pollRefreshResult(
+   path: string,
+   deps: ReEvaluationDeps,
+-): Promise<RecentRefreshResult | null> {
++): Promise<RecentRefreshResult | null | typeof POLL_CANCELLED> {
+   let failures = 0;
+   for (;;) {
+     await deps.wait(REFRESH_POLL_INTERVAL_MS);
++    if (deps.isCancelled()) {
++      return POLL_CANCELLED;
++    }
+     try {
+-      const status = parseRefreshStatus(await deps.get(path));
++      const raw = await deps.get(path);
++      if (deps.isCancelled()) {
++        return POLL_CANCELLED;
++      }
++      const status = parseRefreshStatus(raw);
+       failures = 0;
+       if (!status.running) {
+         return status.result;
+       }
+     } catch (e) {
++      // 조회 실패 뒤 취소됐으면 실패를 누적하지 않고 멈춘다(포기 문구를 올리지 않는다).
++      if (deps.isCancelled()) {
++        return POLL_CANCELLED;
++      }
+       failures += 1;
+       if (failures >= REFRESH_POLL_MAX_FAILURES) {
+         throw e;
+@@ -296,7 +314,13 @@ export async function runReEvaluate(
+     return;
+   }
+   try {
++    if (deps.isCancelled()) {
++      return;
++    }
+     const result = await pollRefreshResult(path, deps);
++    if (result === POLL_CANCELLED) {
++      return;
++    }
+     if (result === null) {
+       deps.setError(REFRESH_RESULT_LOST_TEXT);
+     } else {
+diff --git a/web/src/views/useAdminSchedule.test.ts b/web/src/views/useAdminSchedule.test.ts
+index d8b7b19f..a8826aa2 100644
+--- a/web/src/views/useAdminSchedule.test.ts
++++ b/web/src/views/useAdminSchedule.test.ts
+@@ -312,7 +312,7 @@ describe('useAdminSchedule — happy path(초기 반환 · 조회 · 파생 계
+     expect(deps.describeError).toBe(toErrorMessageStub);
+   });
+ 
+-  it('handleReevalTrigger 가 runReEvaluate 를 (선택 personId, days, 주입 키 8 개) 로 1 회 호출한다', async () => {
++  it('handleReevalTrigger 가 runReEvaluate 를 (선택 personId, days, 주입 키 9 개) 로 1 회 호출한다', async () => {
+     const hook = lastOf(renderProbe());
+ 
+     await hook.handleReevalTrigger(30);
+@@ -325,6 +325,7 @@ describe('useAdminSchedule — happy path(초기 반환 · 조회 · 파생 계
+     expect(Object.keys(deps).sort()).toEqual([
+       'describeError',
+       'get',
++      'isCancelled',
+       'post',
+       'setError',
+       'setResult',
+@@ -592,3 +593,52 @@ describe('useAdminSchedule — 인원 옵션 · 인원 변경 시 결과 비움
+     expect(hook.reevalError).toBe('실패 문구');
+   });
+ });
++
++describe('useAdminSchedule — 인원 변경 시 재수집 조회 취소 (T-2095)', () => {
++  // unmount cleanup(세대 증가 한 줄)은 static render harness 에서 effect 가 돌지 않아 여기서 확인할 수 없다.
++
++  /** 렌더 1 에서 발사하고, 렌더 2 에서 인원을 next 로 고른 뒤 첫 발사의 isCancelled 를 돌려준다. */
++  function cancelAfterChange(next?: string): () => boolean {
++    renderProbe({}, (hook, renderIndex) => {
++      if (renderIndex === 1) {
++        void hook.handleReevalTrigger(7);
++        if (next !== undefined) {
++          hook.handlePersonChange({ target: { value: next } });
++        }
++      }
++    });
++    return runReEvaluateMock.mock.calls[0][2].isCancelled as () => boolean;
++  }
++
++  it('발사 직후에는 취소되지 않은 실행이다 (happy-path)', async () => {
++    await lastOf(renderProbe()).handleReevalTrigger(7);
++
++    expect((lastDeps(runReEvaluateMock, 2).isCancelled as () => boolean)()).toBe(false);
++  });
++
++  it('다른 인원으로 바꾸면 그 전에 시작한 실행이 취소된다 (branch — 인원 변경)', () => {
++    expect(cancelAfterChange('p2')()).toBe(true);
++  });
++
++  it('같은 인원을 다시 고르면 실행이 취소되지 않는다 (branch — 인원 미변경)', () => {
++    expect(cancelAfterChange('p1')()).toBe(false);
++  });
++
++  it('인원을 바꾼 뒤 다시 발사한 실행은 첫 실행이 취소된 뒤에도 취소되지 않는다 (negative — 세대 분리)', () => {
++    renderProbe({}, (hook, renderIndex) => {
++      if (renderIndex === 1) {
++        void hook.handleReevalTrigger(7);
++        hook.handlePersonChange({ target: { value: 'p2' } });
++      }
++      if (renderIndex === 2) {
++        void hook.handleReevalTrigger(7);
++      }
++    });
++
++    const calls = runReEvaluateMock.mock.calls;
++    expect(calls).toHaveLength(2);
++    expect(calls[1][0]).toBe('p2');
++    expect((calls[0][2].isCancelled as () => boolean)()).toBe(true);
++    expect((calls[1][2].isCancelled as () => boolean)()).toBe(false);
++  });
++});
+diff --git a/web/src/views/useAdminSchedule.ts b/web/src/views/useAdminSchedule.ts
+index 0dff087e..98c7f4b2 100644
+--- a/web/src/views/useAdminSchedule.ts
++++ b/web/src/views/useAdminSchedule.ts
+@@ -17,7 +17,7 @@
+ // T-1884/T-1886/T-1887/T-1888 선례 승계).
+ //
+ // 본 모듈은 AdminView 배럴에 추가하지 않는다 — 기존 공개 표면 무변경이 순수 추출의 전제다.
+-import { useCallback, useMemo, useState } from 'react';
++import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+ import { useApiResource, toErrorMessage } from '../api/useApiResource';
+ import { request } from '../api/apiClient';
+ import {
+@@ -162,6 +162,16 @@ export function useAdminSchedule({
+     RecentRefreshResult | undefined
+   >(undefined);
+ 
++  // 재수집 실행 세대(T-2095). 인원 변경 · unmount 때 올려, 그 전에 시작한 실행이 isCancelled 로
++  // 조회를 멈추고 결과를 올리지 않게 한다(다른 인원의 결과가 표시되지 않는다).
++  const reevalGenerationRef = useRef(0);
++  useEffect(
++    () => () => {
++      reevalGenerationRef.current += 1;
++    },
++    [],
++  );
++
+   // person 선택 옵션 — 인원 관리 축의 전체 인원 목록을 `{ id, name: fullName }` 로 파생한다
+   // (T-2080). 조회 전 · 실패(undefined) · 빈 목록이면 빈 옵션(placeholder 만)이고 throw 하지 않는다 —
+   // 재평가 트리거는 person 미선택 가드와 패널의 triggerDisabled 로 억제된다.
+@@ -179,8 +189,9 @@ export function useAdminSchedule({
+   // 가드 + 성공/실패 전이는 runReEvaluate 가 캡슐화한다. selectedPersonId·reevalSubmitting 을 deps
+   // 의존성에 포함해 stale 없이 최신값을 발사·가드한다.
+   const handleReevalTrigger = useCallback(
+-    (days: number) =>
+-      runReEvaluate(selectedPersonId, days, {
++    (days: number) => {
++      const generation = reevalGenerationRef.current;
++      return runReEvaluate(selectedPersonId, days, {
+         post: request,
+         get: (path) => request(path),
+         wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+@@ -189,7 +200,9 @@ export function useAdminSchedule({
+         setSubmitting: setReevalSubmitting,
+         setError: setReevalError,
+         setResult: setReevalResult,
+-      }),
++        isCancelled: () => reevalGenerationRef.current !== generation,
++      });
++    },
+     [selectedPersonId, reevalSubmitting],
+   );
+ 
+@@ -205,6 +218,7 @@ export function useAdminSchedule({
+   const handlePersonChange = (event: { target: { value: string } }) => {
+     const next = event.target.value;
+     if (next !== selectedPersonId) {
++      reevalGenerationRef.current += 1;
+       setReevalResult(undefined);
+       setReevalError(undefined);
+     }
