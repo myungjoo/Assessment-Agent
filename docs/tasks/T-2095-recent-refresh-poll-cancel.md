@@ -2,7 +2,7 @@
 id: T-2095
 title: 최근 N일 재수집 결과 조회를 인원 변경 · 화면 이탈 시 멈춰 다른 인원의 결과가 표시되지 않게 한다
 phase: P7
-status: PENDING
+status: DONE
 commitMode: pr
 coversReq: [REQ-041]
 estimatedDiff: 225
