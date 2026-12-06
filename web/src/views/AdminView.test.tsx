@@ -4730,6 +4730,7 @@ describe('AdminView — onTrigger 실 POST 재평가 (T-0886 runReEvaluate)', ()
       }),
       wait: async () => undefined,
       setResult: () => undefined,
+      isCancelled: () => false,
       describeError: (e: unknown) => {
         if (e instanceof ApiError) {
           return e.status === 0
