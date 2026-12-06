@@ -168,6 +168,7 @@ async function fireReEvaluate(personId: string, days: number): Promise<WebFire |
     get: async () => ({ running: false, result: null }),
     wait: async () => undefined,
     setResult: () => undefined,
+    isCancelled: () => false,
     describeError: () => '',
     submitting: false,
     setSubmitting: () => {},
