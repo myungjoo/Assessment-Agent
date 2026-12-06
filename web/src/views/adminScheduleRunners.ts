@@ -240,23 +240,41 @@ export interface ReEvaluationDeps {
   setSubmitting: (next: boolean) => void;
   setError: (next: string | undefined) => void;
   setResult: (next: RecentRefreshResult | undefined) => void;
+  // 화면이 이 실행의 결과를 더 받지 않는지(인원 변경 · unmount). true 면 조회를 멈추고 결과 · 오류를
+  // 올리지 않는다. 필수 — 소비처가 빠뜨리면 컴파일이 실패해야 다른 인원의 결과가 남는 결함이 재발하지 않는다.
+  isCancelled: () => boolean;
 }
 
+// 조회가 취소로 끝났음을 결과 없음(null)과 구분하는 표지.
+const POLL_CANCELLED = Symbol('poll-cancelled');
+
 // 실행이 끝날 때까지 상태를 조회한다. 실행 시간은 좌표 수에 비례해 상한을 두지 않고, 연속 조회 실패만 포기 조건이다.
+// 매 대기 · 매 조회 직후 취소를 확인해 취소됐으면 더 조회하지 않는다(서버 실행은 계속된다).
 async function pollRefreshResult(
   path: string,
   deps: ReEvaluationDeps,
-): Promise<RecentRefreshResult | null> {
+): Promise<RecentRefreshResult | null | typeof POLL_CANCELLED> {
   let failures = 0;
   for (;;) {
     await deps.wait(REFRESH_POLL_INTERVAL_MS);
+    if (deps.isCancelled()) {
+      return POLL_CANCELLED;
+    }
     try {
-      const status = parseRefreshStatus(await deps.get(path));
+      const raw = await deps.get(path);
+      if (deps.isCancelled()) {
+        return POLL_CANCELLED;
+      }
+      const status = parseRefreshStatus(raw);
       failures = 0;
       if (!status.running) {
         return status.result;
       }
     } catch (e) {
+      // 조회 실패 뒤 취소됐으면 실패를 누적하지 않고 멈춘다(포기 문구를 올리지 않는다).
+      if (deps.isCancelled()) {
+        return POLL_CANCELLED;
+      }
       failures += 1;
       if (failures >= REFRESH_POLL_MAX_FAILURES) {
         throw e;
@@ -296,7 +314,13 @@ export async function runReEvaluate(
     return;
   }
   try {
+    if (deps.isCancelled()) {
+      return;
+    }
     const result = await pollRefreshResult(path, deps);
+    if (result === POLL_CANCELLED) {
+      return;
+    }
     if (result === null) {
       deps.setError(REFRESH_RESULT_LOST_TEXT);
     } else {
