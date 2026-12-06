@@ -2,7 +2,7 @@
 id: T-2096
 title: AdminView 재평가 harness 두 곳에 isCancelled 를 미리 넣는다
 phase: P7
-status: PENDING
+status: DONE
 commitMode: pr
 coversReq: [REQ-041]
 estimatedDiff: 2
