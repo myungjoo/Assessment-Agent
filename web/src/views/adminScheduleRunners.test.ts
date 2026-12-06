@@ -171,6 +171,7 @@ interface ReEvalHarness {
   setSubmitting: ReturnType<typeof vi.fn>;
   setError: ReturnType<typeof vi.fn>;
   setResult: ReturnType<typeof vi.fn>;
+  isCancelled: ReturnType<typeof vi.fn>;
 }
 // 재평가 deps 주입 harness — POST 발사 primitive 와 setter 를 spy 로 갈아끼워 러너 본체만 관측한다
 // (위 apply harness 동형. 재평가는 message setter 가 없고 submitting 슬롯을 쓴다).
@@ -188,6 +189,8 @@ function reEvalHarness(
   const setSubmitting = vi.fn();
   const setError = vi.fn();
   const setResult = vi.fn();
+  // 기본은 취소되지 않은 실행(T-2095). 취소 test 는 mockReturnValue 로 시점을 바꾼다.
+  const isCancelled = vi.fn(() => false);
   return {
     post,
     get,
@@ -195,6 +198,7 @@ function reEvalHarness(
     setSubmitting,
     setError,
     setResult,
+    isCancelled,
     deps: {
       post,
       get,
@@ -204,6 +208,7 @@ function reEvalHarness(
       setSubmitting,
       setError,
       setResult,
+      isCancelled,
     },
   };
 }
@@ -389,6 +394,90 @@ describe('adminScheduleRunners — runReEvaluate (T-1870 경계 spec)', () => {
   it('실패한 뒤에도 setSubmitting(false) 가 반드시 호출된다 (negative ⑨ — finally 보장, 진행 플래그 고착 방지)', async () => {
     const h = reEvalHarness({ reject: true });
     await runReEvaluate(PERSON_ID, DAYS, h.deps);
+    expect(h.setSubmitting.mock.calls).toEqual([[true], [false]]);
+  });
+});
+
+// T-2095 — 인원 변경 · unmount 로 취소된 실행은 조회를 멈추고 결과 · 오류를 올리지 않는다.
+describe('adminScheduleRunners — runReEvaluate 취소 (T-2095)', () => {
+  it('POST 직후 취소되면 조회하지 않고 결과 · 오류를 올리지 않으며 진행만 되돌린다', async () => {
+    const h = reEvalHarness();
+    h.isCancelled.mockReturnValue(true);
+    await runReEvaluate(PERSON_ID, DAYS, h.deps);
+    expect(h.post).toHaveBeenCalledTimes(1);
+    expect(h.get).not.toHaveBeenCalled();
+    expect(h.setResult.mock.calls).toEqual([[undefined]]); // 시작 정리 1 회뿐
+    expect(h.setError.mock.calls).toEqual([[undefined]]);
+    expect(h.setSubmitting.mock.calls).toEqual([[true], [false]]);
+  });
+  it('조회 중(running: true 응답 뒤) 취소되면 더 조회하지 않는다', async () => {
+    const h = reEvalHarness();
+    h.get.mockResolvedValue({ running: true, result: null });
+    h.get.mockImplementationOnce(async () => ({ running: true, result: null }));
+    h.get.mockImplementationOnce(async () => {
+      h.isCancelled.mockReturnValue(true);
+      return { running: true, result: null };
+    });
+    await runReEvaluate(PERSON_ID, DAYS, h.deps);
+    expect(h.get).toHaveBeenCalledTimes(2);
+    expect(h.setResult.mock.calls).toEqual([[undefined]]);
+    expect(h.setError.mock.calls).toEqual([[undefined]]);
+    expect(h.setSubmitting.mock.calls).toEqual([[true], [false]]);
+  });
+  it('대기 중 취소되면 다음 조회를 보내지 않는다', async () => {
+    const h = reEvalHarness();
+    h.get.mockResolvedValueOnce({ running: true, result: null });
+    h.wait.mockImplementationOnce(async () => undefined);
+    h.wait.mockImplementationOnce(async () => {
+      h.isCancelled.mockReturnValue(true);
+    });
+    await runReEvaluate(PERSON_ID, DAYS, h.deps);
+    expect(h.get).toHaveBeenCalledTimes(1);
+    expect(h.setResult.mock.calls).toEqual([[undefined]]);
+  });
+  it('마지막 조회가 결과를 받은 직후 취소되면 그 결과를 올리지 않는다 (인원 A 결과가 B 화면에 남는 결함 회귀)', async () => {
+    const h = reEvalHarness();
+    h.get.mockImplementationOnce(async () => {
+      h.isCancelled.mockReturnValue(true);
+      return { running: false, result: REFRESH_RESULT };
+    });
+    await runReEvaluate(PERSON_ID, DAYS, h.deps);
+    expect(h.setResult).not.toHaveBeenCalledWith(REFRESH_RESULT);
+    expect(h.setResult.mock.calls).toEqual([[undefined]]);
+    expect(h.setError.mock.calls).toEqual([[undefined]]);
+    expect(h.setSubmitting.mock.calls).toEqual([[true], [false]]);
+  });
+  it('조회 실패가 누적되는 도중 취소되면 포기 문구를 올리지 않는다_n', async () => {
+    const h = reEvalHarness();
+    h.get.mockRejectedValue(BOOM);
+    h.get.mockRejectedValueOnce(BOOM);
+    h.get.mockImplementationOnce(async () => {
+      h.isCancelled.mockReturnValue(true);
+      throw BOOM;
+    });
+    await runReEvaluate(PERSON_ID, DAYS, h.deps);
+    expect(h.get).toHaveBeenCalledTimes(2);
+    expect(h.setError.mock.calls).toEqual([[undefined]]);
+    expect(h.setError).not.toHaveBeenCalledWith(
+      expect.stringContaining(REFRESH_POLL_LOST_TEXT),
+    );
+  });
+  it('결과가 null(서버 재시작)인 응답 직후 취소되면 확인 불가 문구도 올리지 않는다_n', async () => {
+    const h = reEvalHarness();
+    h.get.mockImplementationOnce(async () => {
+      h.isCancelled.mockReturnValue(true);
+      return { running: false, result: null };
+    });
+    await runReEvaluate(PERSON_ID, DAYS, h.deps);
+    expect(h.setError).not.toHaveBeenCalledWith(REFRESH_RESULT_LOST_TEXT);
+    expect(h.setError.mock.calls).toEqual([[undefined]]);
+  });
+  it('POST 가 실패하면 취소 여부와 무관하게 오류를 올린다_n', async () => {
+    const h = reEvalHarness({ reject: true });
+    h.isCancelled.mockReturnValue(true);
+    await runReEvaluate(PERSON_ID, DAYS, h.deps);
+    expect(h.setError).toHaveBeenLastCalledWith(describeError(BOOM));
+    expect(h.get).not.toHaveBeenCalled();
     expect(h.setSubmitting.mock.calls).toEqual([[true], [false]]);
   });
 });

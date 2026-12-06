@@ -312,7 +312,7 @@ describe('useAdminSchedule — happy path(초기 반환 · 조회 · 파생 계�
     expect(deps.describeError).toBe(toErrorMessageStub);
   });
 
-  it('handleReevalTrigger 가 runReEvaluate 를 (선택 personId, days, 주입 키 8 개) 로 1 회 호출한다', async () => {
+  it('handleReevalTrigger 가 runReEvaluate 를 (선택 personId, days, 주입 키 9 개) 로 1 회 호출한다', async () => {
     const hook = lastOf(renderProbe());
 
     await hook.handleReevalTrigger(30);
@@ -325,6 +325,7 @@ describe('useAdminSchedule — happy path(초기 반환 · 조회 · 파생 계�
     expect(Object.keys(deps).sort()).toEqual([
       'describeError',
       'get',
+      'isCancelled',
       'post',
       'setError',
       'setResult',
@@ -590,5 +591,54 @@ describe('useAdminSchedule — 인원 옵션 · 인원 변경 시 결과 비움 
 
     expect(hook.reevalResult).toEqual(RESULT);
     expect(hook.reevalError).toBe('실패 문구');
+  });
+});
+
+describe('useAdminSchedule — 인원 변경 시 재수집 조회 취소 (T-2095)', () => {
+  // unmount cleanup(세대 증가 한 줄)은 static render harness 에서 effect 가 돌지 않아 여기서 확인할 수 없다.
+
+  /** 렌더 1 에서 발사하고, 렌더 2 에서 인원을 next 로 고른 뒤 첫 발사의 isCancelled 를 돌려준다. */
+  function cancelAfterChange(next?: string): () => boolean {
+    renderProbe({}, (hook, renderIndex) => {
+      if (renderIndex === 1) {
+        void hook.handleReevalTrigger(7);
+        if (next !== undefined) {
+          hook.handlePersonChange({ target: { value: next } });
+        }
+      }
+    });
+    return runReEvaluateMock.mock.calls[0][2].isCancelled as () => boolean;
+  }
+
+  it('발사 직후에는 취소되지 않은 실행이다 (happy-path)', async () => {
+    await lastOf(renderProbe()).handleReevalTrigger(7);
+
+    expect((lastDeps(runReEvaluateMock, 2).isCancelled as () => boolean)()).toBe(false);
+  });
+
+  it('다른 인원으로 바꾸면 그 전에 시작한 실행이 취소된다 (branch — 인원 변경)', () => {
+    expect(cancelAfterChange('p2')()).toBe(true);
+  });
+
+  it('같은 인원을 다시 고르면 실행이 취소되지 않는다 (branch — 인원 미변경)', () => {
+    expect(cancelAfterChange('p1')()).toBe(false);
+  });
+
+  it('인원을 바꾼 뒤 다시 발사한 실행은 첫 실행이 취소된 뒤에도 취소되지 않는다 (negative — 세대 분리)', () => {
+    renderProbe({}, (hook, renderIndex) => {
+      if (renderIndex === 1) {
+        void hook.handleReevalTrigger(7);
+        hook.handlePersonChange({ target: { value: 'p2' } });
+      }
+      if (renderIndex === 2) {
+        void hook.handleReevalTrigger(7);
+      }
+    });
+
+    const calls = runReEvaluateMock.mock.calls;
+    expect(calls).toHaveLength(2);
+    expect(calls[1][0]).toBe('p2');
+    expect((calls[0][2].isCancelled as () => boolean)()).toBe(true);
+    expect((calls[1][2].isCancelled as () => boolean)()).toBe(false);
   });
 });

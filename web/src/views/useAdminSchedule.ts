@@ -17,7 +17,7 @@
 // T-1884/T-1886/T-1887/T-1888 선례 승계).
 //
 // 본 모듈은 AdminView 배럴에 추가하지 않는다 — 기존 공개 표면 무변경이 순수 추출의 전제다.
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useApiResource, toErrorMessage } from '../api/useApiResource';
 import { request } from '../api/apiClient';
 import {
@@ -162,6 +162,16 @@ export function useAdminSchedule({
     RecentRefreshResult | undefined
   >(undefined);
 
+  // 재수집 실행 세대(T-2095). 인원 변경 · unmount 때 올려, 그 전에 시작한 실행이 isCancelled 로
+  // 조회를 멈추고 결과를 올리지 않게 한다(다른 인원의 결과가 표시되지 않는다).
+  const reevalGenerationRef = useRef(0);
+  useEffect(
+    () => () => {
+      reevalGenerationRef.current += 1;
+    },
+    [],
+  );
+
   // person 선택 옵션 — 인원 관리 축의 전체 인원 목록을 `{ id, name: fullName }` 로 파생한다
   // (T-2080). 조회 전 · 실패(undefined) · 빈 목록이면 빈 옵션(placeholder 만)이고 throw 하지 않는다 —
   // 재평가 트리거는 person 미선택 가드와 패널의 triggerDisabled 로 억제된다.
@@ -179,8 +189,9 @@ export function useAdminSchedule({
   // 가드 + 성공/실패 전이는 runReEvaluate 가 캡슐화한다. selectedPersonId·reevalSubmitting 을 deps
   // 의존성에 포함해 stale 없이 최신값을 발사·가드한다.
   const handleReevalTrigger = useCallback(
-    (days: number) =>
-      runReEvaluate(selectedPersonId, days, {
+    (days: number) => {
+      const generation = reevalGenerationRef.current;
+      return runReEvaluate(selectedPersonId, days, {
         post: request,
         get: (path) => request(path),
         wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -189,7 +200,9 @@ export function useAdminSchedule({
         setSubmitting: setReevalSubmitting,
         setError: setReevalError,
         setResult: setReevalResult,
-      }),
+        isCancelled: () => reevalGenerationRef.current !== generation,
+      });
+    },
     [selectedPersonId, reevalSubmitting],
   );
 
@@ -205,6 +218,7 @@ export function useAdminSchedule({
   const handlePersonChange = (event: { target: { value: string } }) => {
     const next = event.target.value;
     if (next !== selectedPersonId) {
+      reevalGenerationRef.current += 1;
       setReevalResult(undefined);
       setReevalError(undefined);
     }
