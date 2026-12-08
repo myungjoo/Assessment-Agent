@@ -408,3 +408,130 @@ describe('ReEvaluationTriggerPanel', () => {
     expect(html).not.toContain('disabled');
   });
 });
+
+// T-2097 — 선택 prop onCheckResult 와 '재수집 결과 다시 확인' 버튼 분기 검증.
+// 클릭 → onCheckResult 발사는 static render 로 확인할 수 없어 T-2098 의 hook · AdminView test 가 확인한다.
+describe('ReEvaluationTriggerPanel — 결과 다시 확인 버튼', () => {
+  // 버튼 라벨 (구현의 CHECK_RESULT_LABEL 과 정합).
+  const CHECK_LABEL = '재수집 결과 다시 확인';
+  // 결과 다시 확인 버튼 전체 태그 — disabled 여부를 이 버튼에 한정해 본다.
+  const checkButton = (html: string) => html.match(/<button[^>]*>재수집 결과 다시 확인<\/button>/)?.[0];
+
+  it('onCheckResult 전달 + 정상 windows 면 활성 버튼과 기존 트리거 버튼을 함께 렌더한다 (happy-path)', () => {
+    const html = renderToStaticMarkup(
+      <ReEvaluationTriggerPanel
+        windows={sampleWindows}
+        selectedDays={7}
+        onSelect={noop}
+        onTrigger={noop}
+        onCheckResult={noop}
+      />,
+    );
+    expect(checkButton(html)).toBeDefined();
+    expect(checkButton(html)).not.toContain('disabled');
+    expect(html).toContain(TRIGGER_LABEL);
+  });
+
+  it('windows 가 빈 배열이어도 빈 상태 문구와 함께 버튼을 렌더한다 (branch — empty)', () => {
+    const html = renderToStaticMarkup(
+      <ReEvaluationTriggerPanel
+        windows={[]}
+        selectedDays={7}
+        onSelect={noop}
+        onTrigger={noop}
+        onCheckResult={noop}
+      />,
+    );
+    expect(html).toContain(EMPTY_WINDOWS);
+    expect(checkButton(html)).toBeDefined();
+    expect(html).not.toContain(TRIGGER_LABEL);
+  });
+
+  it('submitting=true 면 onCheckResult 가 있어도 진행 문구만 렌더한다 (branch — submitting)', () => {
+    const html = renderToStaticMarkup(
+      <ReEvaluationTriggerPanel
+        windows={sampleWindows}
+        selectedDays={7}
+        onSelect={noop}
+        onTrigger={noop}
+        submitting
+        onCheckResult={noop}
+      />,
+    );
+    expect(html).toContain(SUBMITTING_TOKEN);
+    expect(html).not.toContain(CHECK_LABEL);
+    expect(html).not.toContain('<button');
+  });
+
+  it('error 나 result 가 있을 때도 그 안내 아래에 버튼을 함께 렌더한다 (branch — error · result)', () => {
+    const lost = '잠시 뒤 평가 결과를 확인해 주세요';
+    const errorHtml = renderToStaticMarkup(
+      <ReEvaluationTriggerPanel
+        windows={sampleWindows}
+        selectedDays={7}
+        onSelect={noop}
+        onTrigger={noop}
+        error={lost}
+        onCheckResult={noop}
+      />,
+    );
+    expect(errorHtml).toContain('role="alert"');
+    expect(errorHtml.indexOf(lost)).toBeLessThan(errorHtml.indexOf(CHECK_LABEL));
+
+    const resultHtml = renderToStaticMarkup(
+      <ReEvaluationTriggerPanel
+        windows={sampleWindows}
+        selectedDays={7}
+        onSelect={noop}
+        onTrigger={noop}
+        result={{ deletedCount: 1, refreshedCount: 2, notRefreshedCount: 0, aborted: false }}
+        onCheckResult={noop}
+      />,
+    );
+    expect(resultHtml).toContain('새로 저장 2건');
+    expect(checkButton(resultHtml)).toBeDefined();
+  });
+
+  it('onCheckResult 를 넘기지 않으면 버튼을 렌더하지 않는다_n', () => {
+    const html = renderToStaticMarkup(
+      <ReEvaluationTriggerPanel
+        windows={sampleWindows}
+        selectedDays={7}
+        onSelect={noop}
+        onTrigger={noop}
+        error="오류"
+      />,
+    );
+    expect(html).not.toContain(CHECK_LABEL);
+    expect((html.match(/<button/g) ?? []).length).toBe(1);
+  });
+
+  it('triggerDisabled 면 버튼이 비활성이다_n', () => {
+    const html = renderToStaticMarkup(
+      <ReEvaluationTriggerPanel
+        windows={sampleWindows}
+        selectedDays={7}
+        onSelect={noop}
+        onTrigger={noop}
+        triggerDisabled
+        onCheckResult={noop}
+      />,
+    );
+    expect(checkButton(html)).toMatch(/disabled/);
+  });
+
+  it('기간 선택이 없어 트리거가 비활성이어도 이 버튼은 활성이다_n', () => {
+    const html = renderToStaticMarkup(
+      <ReEvaluationTriggerPanel
+        windows={sampleWindows}
+        selectedDays={999}
+        onSelect={noop}
+        onTrigger={noop}
+        onCheckResult={noop}
+      />,
+    );
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>재수집 시작<\/button>/);
+    expect(checkButton(html)).toBeDefined();
+    expect(checkButton(html)).not.toContain('disabled');
+  });
+});
