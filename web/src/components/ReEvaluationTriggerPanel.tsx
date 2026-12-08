@@ -20,6 +20,8 @@ const ABORTED_TEXT =
   '실행이 끝까지 진행되지 못했습니다. 처리하지 못한 기간의 이전 결과는 그대로이니 다시 시도해 주세요.';
 // 재수집 트리거 버튼 라벨.
 const TRIGGER_LABEL = '재수집 시작';
+// 결과 다시 확인 버튼 라벨 — 조회를 포기한 뒤에도 화면에서 결과를 다시 받는 경로.
+const CHECK_RESULT_LABEL = '재수집 결과 다시 확인';
 
 // 서버가 돌려준 끝난 재수집의 실제 결과 (GET /api/schedules/recent-deletion/:personId).
 interface RecentRefreshResult {
@@ -48,6 +50,9 @@ interface ReEvaluationTriggerPanelProps {
   triggerDisabled?: boolean;
   // 파괴적 동작 경고 문구(선택). 빈 문자열이면 기본 문구로 fallback(빈 경고 방지).
   confirmText?: string;
+  // 결과 다시 확인 콜백(선택) — 서버에서 이 인원의 마지막 재수집 상태를 다시 받는다
+  // (이전 결과를 교체하지 않는다). 넘기지 않으면 버튼을 렌더하지 않는다.
+  onCheckResult?: () => void;
 }
 
 function ReEvaluationTriggerPanel({
@@ -60,13 +65,14 @@ function ReEvaluationTriggerPanel({
   result,
   triggerDisabled,
   confirmText,
+  onCheckResult,
 }: ReEvaluationTriggerPanelProps) {
   // submitting 우선 정책 — 진행 중이면 error·windows 유무와 무관하게 진행 표시만 렌더한다.
   if (submitting === true) {
     return <div role="status">{SUBMITTING_TEXT}</div>;
   }
 
-  // 오류 · 결과 안내는 선택 UI 유무와 무관하게 항상 보인다.
+  // 오류 · 결과 안내와 결과 다시 확인 버튼은 선택 UI 유무와 무관하게 항상 보인다.
   const notices = (
     <>
       {error ? <div role="alert">{error}</div> : null}
@@ -78,6 +84,12 @@ function ReEvaluationTriggerPanel({
           </p>
           {result.aborted ? <p>{ABORTED_TEXT}</p> : null}
         </div>
+      ) : null}
+      {/* 결과 다시 확인 — 기간 선택과 무관하므로 인원 미선택(triggerDisabled)일 때만 비활성화한다. */}
+      {onCheckResult ? (
+        <button type="button" disabled={triggerDisabled === true} onClick={onCheckResult}>
+          {CHECK_RESULT_LABEL}
+        </button>
       ) : null}
     </>
   );
