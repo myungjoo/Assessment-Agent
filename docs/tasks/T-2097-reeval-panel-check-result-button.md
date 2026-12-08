@@ -2,7 +2,7 @@
 id: T-2097
 title: 재수집 패널에 결과 다시 확인 버튼을 선택 prop 으로 추가한다
 phase: P7
-status: PENDING
+status: DONE
 commitMode: pr
 coversReq: [REQ-041]
 estimatedDiff: 110
