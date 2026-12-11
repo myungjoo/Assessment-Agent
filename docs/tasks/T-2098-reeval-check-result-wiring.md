@@ -2,7 +2,7 @@
 id: T-2098
 title: 재수집 결과 다시 확인 경로를 러너 · hook · AdminView 에 배선한다
 phase: P7
-status: PENDING
+status: DONE
 commitMode: pr
 coversReq: [REQ-041]
 estimatedDiff: 255
