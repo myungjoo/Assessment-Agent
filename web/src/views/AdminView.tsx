@@ -136,7 +136,7 @@ import { useAdminLlmProviders } from './useAdminLlmProviders';
 // 소유한다. props 유래 초기값 2 개만 인자로 넘긴다.
 import { useAdminServiceIdentities } from './useAdminServiceIdentities';
 // 스케줄 · 재평가 축 hook(T-1889 순수 추출) — 본 컨테이너의 스케줄 패널 · 재평가 트리거 패널
-// prelude 두 구역을 통째로 옮긴 모듈. 컨테이너는 반환 16 심볼만 소비하고 축 내부 상태 · 조회 ·
+// prelude 두 구역을 통째로 옮긴 모듈. 컨테이너는 반환 17 심볼만 소비하고 축 내부 상태 · 조회 ·
 // 러너 주입은 hook 이 소유한다. props 유래 초기값 5 개와 축 밖 값 persons(personData)만 넘긴다.
 import { useAdminSchedule } from './useAdminSchedule';
 // 사용자 관리 축 hook ①(T-1891 순수 추출) — 사용자 목록 조회 + 생성 배선 한 구역을 통째로 옮긴
@@ -864,7 +864,7 @@ function AdminView({
 
   // 스케줄 · 재평가 축 배선(T-0885 · T-0886)은 T-1889 에서 useAdminSchedule 로 순수 추출했다
   // (동작 변경 0). 컨테이너는 JSX 소비처 두 덩어리(SchedulePanel · 재평가 인원 <select> + 재평가
-  // 패널)가 쓰는 16 심볼을 모두 되돌려 쓰고, 축 내부 setter 와 조회 원본은 hook 안에 캡슐화된다. 축
+  // 패널)가 쓰는 17 심볼을 모두 되돌려 쓰고, 축 내부 setter 와 조회 원본은 hook 안에 캡슐화된다. 축
   // 밖 값은 인원 관리 축의 전체 인원 personData 하나뿐이라(T-2080) 초기값 5 개와 함께 단일 object
   // 로 넘긴다.
   const {
@@ -882,6 +882,7 @@ function AdminView({
     reevalResult,
     personOptions,
     handleReevalTrigger,
+    handleReevalCheck,
     handleReevalSelect,
     handlePersonChange,
   } = useAdminSchedule({
@@ -1325,12 +1326,14 @@ function AdminView({
               /api/schedules/recent-deletion/:personId 로 { days } body 를 발사한다. 인원 미선택이면
               triggerDisabled 로 버튼을 비활성화한다(러너의 미선택 가드는 그대로 남는다). 끝나면
               조회한 실제 결과(reevalResult)를 result 로, 실패는 error(reevalError)로 표시한다
-              (throw 없음). windows 는 frontend-local 상수(REEVAL_WINDOW_OPTIONS). */}
+              (throw 없음). windows 는 frontend-local 상수(REEVAL_WINDOW_OPTIONS). 결과 다시
+              확인 버튼은 재수집을 다시 시작하지 않고 마지막 실행의 결과를 다시 조회한다(T-2098). */}
           <ReEvaluationTriggerPanel
             windows={REEVAL_WINDOW_OPTIONS}
             selectedDays={selectedDays}
             onSelect={handleReevalSelect}
             onTrigger={handleReevalTrigger}
+            onCheckResult={handleReevalCheck}
             submitting={reevalSubmitting}
             error={reevalError}
             result={reevalResult}

@@ -245,6 +245,12 @@ export interface ReEvaluationDeps {
   isCancelled: () => boolean;
 }
 
+// 결과 다시 확인(T-2098)은 POST 를 하지 않으므로 post 를 받지 않는다.
+export type CheckRefreshDeps = Omit<ReEvaluationDeps, 'post'>;
+
+// 다시 확인했는데 실행 중도 아니고 남은 결과도 없을 때의 안내.
+export const REFRESH_CHECK_NONE_TEXT = '확인할 재수집 결과가 없습니다';
+
 // 조회가 취소로 끝났음을 결과 없음(null)과 구분하는 표지.
 const POLL_CANCELLED = Symbol('poll-cancelled');
 
@@ -252,7 +258,7 @@ const POLL_CANCELLED = Symbol('poll-cancelled');
 // 매 대기 · 매 조회 직후 취소를 확인해 취소됐으면 더 조회하지 않는다(서버 실행은 계속된다).
 async function pollRefreshResult(
   path: string,
-  deps: ReEvaluationDeps,
+  deps: CheckRefreshDeps,
 ): Promise<RecentRefreshResult | null | typeof POLL_CANCELLED> {
   let failures = 0;
   for (;;) {
@@ -280,6 +286,23 @@ async function pollRefreshResult(
         throw e;
       }
     }
+  }
+}
+
+// 조회를 재개해 끝난 결과를 올린다(두 러너 공용). 취소됐으면 아무것도 올리지 않는다. 진행 해제는 호출부가 맡는다.
+async function resumeRefreshPoll(path: string, deps: CheckRefreshDeps): Promise<void> {
+  try {
+    const result = await pollRefreshResult(path, deps);
+    if (result === POLL_CANCELLED) {
+      return;
+    }
+    if (result === null) {
+      deps.setError(REFRESH_RESULT_LOST_TEXT);
+    } else {
+      deps.setResult(result);
+    }
+  } catch (e) {
+    deps.setError(`${REFRESH_POLL_LOST_TEXT} (${deps.describeError(e)})`);
   }
 }
 
@@ -317,17 +340,49 @@ export async function runReEvaluate(
     if (deps.isCancelled()) {
       return;
     }
-    const result = await pollRefreshResult(path, deps);
-    if (result === POLL_CANCELLED) {
+    await resumeRefreshPoll(path, deps);
+  } finally {
+    deps.setSubmitting(false);
+  }
+}
+
+// 재수집을 다시 시작하지 않고 마지막 실행 상태를 조회해 결과를 다시 받는다(T-2098 — 조회 포기 뒤 경로). 실행 중이면
+// 조회를 재개한다. 가드 · 취소 · 진행 해제는 runReEvaluate 와 같고, 첫 조회 실패는 재시도하지 않는다.
+export async function runCheckRefreshResult(
+  personId: string,
+  deps: CheckRefreshDeps,
+): Promise<void> {
+  if (!personId) {
+    return;
+  }
+  if (deps.submitting) {
+    return;
+  }
+  deps.setSubmitting(true);
+  deps.setError(undefined);
+  deps.setResult(undefined);
+  const path = buildRecentDeletionPath(personId);
+  try {
+    let status: RecentRefreshStatus;
+    try {
+      const raw = await deps.get(path);
+      if (deps.isCancelled()) {
+        return;
+      }
+      status = parseRefreshStatus(raw);
+    } catch (e) {
+      if (!deps.isCancelled()) {
+        deps.setError(deps.describeError(e));
+      }
       return;
     }
-    if (result === null) {
-      deps.setError(REFRESH_RESULT_LOST_TEXT);
+    if (status.running) {
+      await resumeRefreshPoll(path, deps);
+    } else if (status.result === null) {
+      deps.setError(REFRESH_CHECK_NONE_TEXT);
     } else {
-      deps.setResult(result);
+      deps.setResult(status.result);
     }
-  } catch (e) {
-    deps.setError(`${REFRESH_POLL_LOST_TEXT} (${deps.describeError(e)})`);
   } finally {
     deps.setSubmitting(false);
   }

@@ -26,12 +26,18 @@ import {
   REFRESH_POLL_MAX_FAILURES,
   REFRESH_POLL_LOST_TEXT,
   REFRESH_RESULT_LOST_TEXT,
+  REFRESH_CHECK_NONE_TEXT,
   deriveScheduleMessage,
   runApply,
+  runCheckRefreshResult,
   runReEvaluate,
   runTrigger,
 } from './adminScheduleRunners';
-import type { ReEvaluationDeps, ScheduleMutationDeps } from './adminScheduleRunners';
+import type {
+  CheckRefreshDeps,
+  ReEvaluationDeps,
+  ScheduleMutationDeps,
+} from './adminScheduleRunners';
 import {
   buildRecentDeletionPath as reexportedBuildRecentDeletionPath,
   deriveScheduleMessage as reexportedDeriveScheduleMessage,
@@ -478,6 +484,109 @@ describe('adminScheduleRunners — runReEvaluate 취소 (T-2095)', () => {
     await runReEvaluate(PERSON_ID, DAYS, h.deps);
     expect(h.setError).toHaveBeenLastCalledWith(describeError(BOOM));
     expect(h.get).not.toHaveBeenCalled();
+    expect(h.setSubmitting.mock.calls).toEqual([[true], [false]]);
+  });
+});
+
+// T-2098 — 재수집을 다시 시작하지 않고 결과를 다시 받는다. post 를 뺀 deps 를 넘긴다.
+function checkDeps(h: ReEvalHarness): CheckRefreshDeps {
+  const { post: _post, ...rest } = h.deps;
+  void _post;
+  return rest;
+}
+
+describe('adminScheduleRunners — runCheckRefreshResult (T-2098)', () => {
+  it('끝난 결과가 있으면 GET 한 번으로 그 결과를 올린다 (happy-path)', async () => {
+    const h = reEvalHarness();
+    await runCheckRefreshResult(PERSON_ID, checkDeps(h));
+    expect(h.get.mock.calls).toEqual([[buildRecentDeletionPath(PERSON_ID)]]);
+    expect(h.post).not.toHaveBeenCalled();
+    expect(h.wait).not.toHaveBeenCalled();
+    expect(h.setResult.mock.calls).toEqual([[undefined], [REFRESH_RESULT]]);
+    expect(h.setError.mock.calls).toEqual([[undefined]]);
+    expect(h.setSubmitting.mock.calls).toEqual([[true], [false]]);
+  });
+  it.each<[string, unknown, unknown[][], unknown[][]]>([
+    ['결과로 끝나면 결과를 올린다', REFRESH_RESULT, [[undefined], [REFRESH_RESULT]], [[undefined]]],
+    ['결과 없이 끝나면 확인할 수 없다고 알린다', null, [[undefined]], [[undefined], [REFRESH_RESULT_LOST_TEXT]]],
+  ])('실행 중이면 조회를 재개하고, %s (분기)', async (_label, result, results, errors) => {
+    const h = reEvalHarness();
+    h.get.mockResolvedValueOnce({ running: true, result: null });
+    h.get.mockResolvedValueOnce({ running: false, result });
+    await runCheckRefreshResult(PERSON_ID, checkDeps(h));
+    expect(h.get).toHaveBeenCalledTimes(2);
+    expect(h.wait).toHaveBeenCalledWith(REFRESH_POLL_INTERVAL_MS);
+    expect(h.setResult.mock.calls).toEqual(results);
+    expect(h.setError.mock.calls).toEqual(errors);
+    expect(h.setSubmitting.mock.calls).toEqual([[true], [false]]);
+  });
+  it('실행 중도 아니고 결과도 없으면 확인할 결과가 없다고 알린다_n', async () => {
+    const h = reEvalHarness();
+    h.get.mockResolvedValueOnce({ running: false, result: null });
+    await runCheckRefreshResult(PERSON_ID, checkDeps(h));
+    expect(h.setError).toHaveBeenLastCalledWith(REFRESH_CHECK_NONE_TEXT);
+    expect(h.setResult.mock.calls).toEqual([[undefined]]);
+    expect(h.wait).not.toHaveBeenCalled();
+  });
+  it.each<[string, (h: ReEvalHarness) => void, string]>([
+    ['GET 이 throw', (h) => h.get.mockRejectedValueOnce(BOOM), describeError(BOOM)],
+    ['running 이 boolean 아님', (h) => h.get.mockResolvedValueOnce({ running: 'no' }), describeError(new Error('재수집 상태 응답 형식이 올바르지 않습니다'))],
+    ['result 형식 불일치', (h) => h.get.mockResolvedValueOnce({ running: false, result: { deletedCount: 1 } }), describeError(new Error('재수집 결과 응답 형식이 올바르지 않습니다'))],
+  ])('첫 %s 이면 describeError 문구를 올리고 조회를 재개하지 않는다 (error path)', async (_label, arrange, text) => {
+    const h = reEvalHarness();
+    arrange(h);
+    await expect(runCheckRefreshResult(PERSON_ID, checkDeps(h))).resolves.toBeUndefined();
+    expect(h.setError.mock.calls).toEqual([[undefined], [text]]);
+    expect(h.get).toHaveBeenCalledTimes(1);
+    expect(h.wait).not.toHaveBeenCalled();
+    expect(h.setSubmitting.mock.calls).toEqual([[true], [false]]);
+  });
+  it('재개한 조회가 연속 실패로 포기하면 포기 문구를 올린다 (error path)', async () => {
+    const h = reEvalHarness();
+    h.get.mockResolvedValueOnce({ running: true, result: null });
+    h.get.mockRejectedValue(BOOM);
+    await runCheckRefreshResult(PERSON_ID, checkDeps(h));
+    expect(h.get).toHaveBeenCalledTimes(1 + REFRESH_POLL_MAX_FAILURES);
+    expect(h.setError).toHaveBeenLastCalledWith(`${REFRESH_POLL_LOST_TEXT} (${describeError(BOOM)})`);
+    expect(h.setSubmitting.mock.calls).toEqual([[true], [false]]);
+  });
+  // ── Negative cases ───────────────────────────────────────────────────
+  it.each<[string, string, boolean]>([
+    ['빈 문자열 personId', '', false],
+    ['submitting: true (이중 발사 가드)', PERSON_ID, true],
+  ])('%s 면 GET 도 setter 도 부르지 않는다_n', async (_label, personId, submitting) => {
+    const h = reEvalHarness({ submitting });
+    await runCheckRefreshResult(personId, checkDeps(h));
+    expect(h.get).not.toHaveBeenCalled();
+    expect(h.setSubmitting).not.toHaveBeenCalled();
+    expect(h.setError).not.toHaveBeenCalled();
+    expect(h.setResult).not.toHaveBeenCalled();
+  });
+  it.each<[string, () => Promise<unknown>]>([
+    ['결과를 받은', async () => ({ running: false, result: REFRESH_RESULT })],
+    ['실패한', async () => Promise.reject(BOOM)],
+  ])('첫 GET 이 %s 직후 취소되면 결과 · 오류를 올리지 않고 진행만 되돌린다_n', async (_label, respond) => {
+    const h = reEvalHarness();
+    h.get.mockImplementationOnce(async () => {
+      h.isCancelled.mockReturnValue(true);
+      return respond();
+    });
+    await runCheckRefreshResult(PERSON_ID, checkDeps(h));
+    expect(h.setResult.mock.calls).toEqual([[undefined]]);
+    expect(h.setError.mock.calls).toEqual([[undefined]]);
+    expect(h.setSubmitting.mock.calls).toEqual([[true], [false]]);
+  });
+  it('재개한 조회 도중 취소되면 결과 · 오류를 올리지 않는다_n', async () => {
+    const h = reEvalHarness();
+    h.get.mockResolvedValueOnce({ running: true, result: null });
+    h.get.mockImplementationOnce(async () => {
+      h.isCancelled.mockReturnValue(true);
+      return { running: false, result: REFRESH_RESULT };
+    });
+    await runCheckRefreshResult(PERSON_ID, checkDeps(h));
+    expect(h.get).toHaveBeenCalledTimes(2);
+    expect(h.setResult.mock.calls).toEqual([[undefined]]);
+    expect(h.setError.mock.calls).toEqual([[undefined]]);
     expect(h.setSubmitting.mock.calls).toEqual([[true], [false]]);
   });
 });
