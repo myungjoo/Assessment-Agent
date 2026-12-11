@@ -24,6 +24,7 @@ const {
   runApplyMock,
   runTriggerMock,
   runReEvaluateMock,
+  runCheckRefreshResultMock,
   deriveMessageMock,
   useApiResourceMock,
   toErrorMessageStub,
@@ -32,6 +33,7 @@ const {
   runApplyMock: vi.fn(),
   runTriggerMock: vi.fn(),
   runReEvaluateMock: vi.fn(),
+  runCheckRefreshResultMock: vi.fn(),
   deriveMessageMock: vi.fn(),
   useApiResourceMock: vi.fn(),
   // 이동 전 deps 에 실리던 describeError: toErrorMessage · request/post: request 배선을 identity
@@ -59,12 +61,14 @@ vi.mock('./adminScheduleRunners', async (importOriginal) => ({
   runApply: (...args: unknown[]) => runApplyMock(...args),
   runTrigger: (...args: unknown[]) => runTriggerMock(...args),
   runReEvaluate: (...args: unknown[]) => runReEvaluateMock(...args),
+  runCheckRefreshResult: (...args: unknown[]) => runCheckRefreshResultMock(...args),
   deriveScheduleMessage: (...args: unknown[]) => deriveMessageMock(...args),
 }));
 
 import {
   SCHEDULES_PATH,
   NO_SCHEDULE_TEXT,
+  buildRecentDeletionPath,
   SCHEDULE_LOADING_TEXT,
   SCHEDULE_LIST_PREFIX,
 } from './adminScheduleRunners';
@@ -96,13 +100,14 @@ const RESULT = {
   aborted: false,
 };
 
-// 반환 표면 계약 — JSX 소비처 두 덩어리가 쓰는 16 심볼(그 이상도 이하도 아니다).
+// 반환 표면 계약 — JSX 소비처 두 덩어리가 쓰는 17 심볼(그 이상도 이하도 아니다).
 const RETURN_KEYS = [
   'cronExpression',
   'handleApply',
   'handleCronChange',
   'handleManualTrigger',
   'handlePersonChange',
+  'handleReevalCheck',
   'handleReevalSelect',
   'handleReevalTrigger',
   'personOptions',
@@ -196,6 +201,7 @@ beforeEach(() => {
   runApplyMock.mockReturnValue(Promise.resolve());
   runTriggerMock.mockReturnValue(Promise.resolve());
   runReEvaluateMock.mockReturnValue(Promise.resolve());
+  runCheckRefreshResultMock.mockReturnValue(Promise.resolve());
   // 문구 helper 는 원본 구현에 위임한다 — 인자만 관측하고 값은 이동 전과 동일하게 파생된다.
   deriveMessageMock.mockImplementation((...args: unknown[]) =>
     (actualRunners.deriveScheduleMessage as (...a: unknown[]) => string)(
@@ -226,7 +232,7 @@ describe('useAdminSchedule — happy path(초기 반환 · 조회 · 파생 계�
     expect(hook.reevalResult).toBeUndefined();
   });
 
-  it('JSX 소비처가 쓰는 16 심볼만 공개하고 내부 setter 는 노출하지 않는다', () => {
+  it('JSX 소비처가 쓰는 17 심볼만 공개하고 내부 setter 는 노출하지 않는다', () => {
     const hook = lastOf(renderProbe());
 
     expect(Object.keys(hook).sort()).toEqual(RETURN_KEYS);
@@ -235,6 +241,7 @@ describe('useAdminSchedule — happy path(초기 반환 · 조회 · 파생 계�
       hook.handleApply,
       hook.handleManualTrigger,
       hook.handleReevalTrigger,
+      hook.handleReevalCheck,
       hook.handleReevalSelect,
       hook.handlePersonChange,
     ]) {
@@ -375,7 +382,7 @@ describe('useAdminSchedule — error path', () => {
     await expect(hook.handleApply()).rejects.toBe(boom);
     await expect(hook.handleManualTrigger()).rejects.toBe(boom);
     await expect(hook.handleReevalTrigger(7)).rejects.toBe(boom);
-    // 반환 표면은 16 심볼 그대로 유지된다.
+    // 반환 표면은 17 심볼 그대로 유지된다.
     expect(Object.keys(hook).sort()).toEqual(RETURN_KEYS);
   });
 
@@ -515,7 +522,7 @@ describe('useAdminSchedule — negative cases 충분 cover', () => {
     expect(runReEvaluateMock.mock.calls[0][1]).toBe(0);
   });
 
-  it('(v) 초기 person 미선택(빈 문자열)에서도 반환 16 심볼이 정상 형태다', () => {
+  it('(v) 초기 person 미선택(빈 문자열)에서도 반환 17 심볼이 정상 형태다', () => {
     const hook = lastOf(
       renderProbe({ initialSelectedPersonId: '', initialSelectedDays: 0 }),
     );
@@ -640,5 +647,60 @@ describe('useAdminSchedule — 인원 변경 시 재수집 조회 취소 (T-2095
     expect(calls[1][0]).toBe('p2');
     expect((calls[0][2].isCancelled as () => boolean)()).toBe(true);
     expect((calls[1][2].isCancelled as () => boolean)()).toBe(false);
+  });
+});
+
+describe('useAdminSchedule — 재수집 결과 다시 확인 (T-2098)', () => {
+  it('선택 인원의 recent-deletion path 로 GET 을 보내 받은 결과를 reevalResult 로 올린다 (happy-path)', () => {
+    runCheckRefreshResultMock.mockImplementation((personId: string, deps: Deps) => {
+      void (deps.get as (path: string) => Promise<unknown>)(
+        buildRecentDeletionPath(personId),
+      );
+      (deps.setResult as (r: unknown) => void)(RESULT);
+      return Promise.resolve();
+    });
+
+    const hook = lastOf(
+      renderProbe({}, (h, renderIndex) => {
+        if (renderIndex === 1) {
+          void h.handleReevalCheck();
+        }
+      }),
+    );
+
+    expect(runCheckRefreshResultMock).toHaveBeenCalledTimes(1);
+    expect(runCheckRefreshResultMock.mock.calls[0][0]).toBe('p1');
+    expect(requestStub).toHaveBeenCalledWith(buildRecentDeletionPath('p1'));
+    expect(hook.reevalResult).toEqual(RESULT);
+    // post 가 없다 — 재수집을 다시 시작하지 않는다.
+    const deps = lastDeps(runCheckRefreshResultMock, 1);
+    expect(deps).not.toHaveProperty('post');
+    expect(deps.describeError).toBe(toErrorMessageStub);
+  });
+
+  it('인원 미선택이면 GET 을 보내지 않는다_n', async () => {
+    runCheckRefreshResultMock.mockImplementation(
+      actualRunners.runCheckRefreshResult as (...a: unknown[]) => Promise<void>,
+    );
+
+    await lastOf(
+      renderProbe({ initialSelectedPersonId: '' }),
+    ).handleReevalCheck();
+
+    expect(runCheckRefreshResultMock.mock.calls[0][0]).toBe('');
+    expect(requestStub).not.toHaveBeenCalled();
+  });
+
+  it('호출 뒤 인원을 바꾸면 그 실행이 취소돼 늦게 온 결과를 올리지 않는다_n', () => {
+    renderProbe({}, (hook, renderIndex) => {
+      if (renderIndex === 1) {
+        void hook.handleReevalCheck();
+        hook.handlePersonChange({ target: { value: 'p2' } });
+      }
+    });
+
+    const isCancelled = runCheckRefreshResultMock.mock.calls[0][1]
+      .isCancelled as () => boolean;
+    expect(isCancelled()).toBe(true);
   });
 });

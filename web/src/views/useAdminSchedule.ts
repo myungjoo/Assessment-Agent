@@ -12,7 +12,7 @@
 // AdminView 의 props destructure 가 계속 소유한다(hook 안 분기 · 기본값 신설 0).
 //
 // 반환은 JSX 소비처 두 덩어리(SchedulePanel props · 재평가 인원 <select> + 재평가 패널 props)가
-// 실제로 쓰는 16 심볼만 공개하고 내부 setter(`setScheduleBusy` · `setSelectedDays` 등)와 조회 원본
+// 실제로 쓰는 17 심볼만 공개하고 내부 setter(`setScheduleBusy` · `setSelectedDays` 등)와 조회 원본
 // (`scheduleData` · `scheduleLoading` · `scheduleGetError`)은 노출하지 않는다(캡슐화 —
 // T-1884/T-1886/T-1887/T-1888 선례 승계).
 //
@@ -24,6 +24,7 @@ import {
   SCHEDULES_PATH,
   deriveScheduleMessage,
   runApply,
+  runCheckRefreshResult,
   runReEvaluate,
   runTrigger,
 } from './adminScheduleRunners';
@@ -206,6 +207,22 @@ export function useAdminSchedule({
     [selectedPersonId, reevalSubmitting],
   );
 
+  // 재수집 결과 다시 확인(T-2098) — 재수집을 다시 시작하지 않고 선택 인원의 마지막 실행 상태를 조회해
+  // 결과를 다시 받는다. 세대 캡처 · 진행 가드 · setter 는 handleReevalTrigger 와 같다(POST 는 없다).
+  const handleReevalCheck = useCallback(() => {
+    const generation = reevalGenerationRef.current;
+    return runCheckRefreshResult(selectedPersonId, {
+      get: (path) => request(path),
+      wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      describeError: toErrorMessage,
+      submitting: reevalSubmitting,
+      setSubmitting: setReevalSubmitting,
+      setError: setReevalError,
+      setResult: setReevalResult,
+      isCancelled: () => reevalGenerationRef.current !== generation,
+    });
+  }, [selectedPersonId, reevalSubmitting]);
+
   // onSelect 실 핸들러(T-0886) — panel 의 window 선택이 selectedDays 를 컨테이너 상태로 올린다
   // (controlled lift-up). handleCronChange 동형. panel 은 이 값의 저장처를 모른다(Decision 1).
   const handleReevalSelect = useCallback((days: number) => {
@@ -227,7 +244,7 @@ export function useAdminSchedule({
   // === /재평가 트리거 패널 배선(T-0886) ================================================
 
   // 반환 표면 — JSX 소비처 두 덩어리(SchedulePanel props · 재평가 인원 <select> + 재평가 패널
-  // props)가 실제로 소비하는 16 심볼만 공개한다. 내부 전용(조회 원본 3 종 · mutation 문구 상태 ·
+  // props)가 실제로 소비하는 17 심볼만 공개한다. 내부 전용(조회 원본 3 종 · mutation 문구 상태 ·
   // 나머지 setter)은 의도적으로 빼 축 밖에서 이 축의 내부 상태를 건드릴 경로를 만들지 않는다.
   return {
     cronExpression,
@@ -244,6 +261,7 @@ export function useAdminSchedule({
     reevalResult,
     personOptions,
     handleReevalTrigger,
+    handleReevalCheck,
     handleReevalSelect,
     handlePersonChange,
   };
