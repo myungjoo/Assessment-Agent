@@ -6,7 +6,8 @@
 // lifecycle 책임이라 여기에 두지 않는다(§Decision 5, (e2) slice 소관).
 //
 // 계약 정본은 `src/run-status/run-status.service.ts` `23~40 행` 과 ADR-0060 §Decision 2 —
-// 응답은 항상 200, body 는 `{ active, evaluation, collection, observedAt }`, 최상위
+// 응답은 항상 200, body 는 `{ active, evaluation, collection, lastEvaluationRun,
+// observedAt }`, 최상위
 // `active` 는 두 축의 OR, 축마다 불변식 `active === (runningCount > 0)`, RBAC 은 `User+`
 // 이고 미인증은 401(§Decision 3) 이다. cookie 동반은 apiClient 책임이다.
 //
@@ -34,6 +35,29 @@ export interface RunAxisStatusView {
   startedAt: string | null;
 }
 
+/** 수집 불완전으로 저장하지 않은 좌표 — backend `IncompleteCoordinate` 와 1:1. */
+export interface IncompleteCoordinateView {
+  period: string;
+  scope: string;
+  /** ISO-8601 문자열. */
+  periodStart: string;
+}
+
+/** 마지막으로 끝난 평가 실행 — backend `EvaluationRunSummary` 와 1:1 (ADR-0060 §Decision 6). */
+export interface EvaluationRunSummaryView {
+  source: 'tick' | 'fill-run';
+  /** 끝난 시각 (ISO-8601 UTC). */
+  finishedAt: string;
+  evaluatedCount: number;
+  /** `incompleteCount` 를 포함한다. */
+  skippedCount: number;
+  failedCount: number;
+  incompleteCount: number;
+  incompletePersonCount: number;
+  /** 인원을 합쳐 중복 제거한 목록. 최대 50 개. */
+  incompleteCoordinates: IncompleteCoordinateView[];
+}
+
 /**
  * `GET /api/run-status` 응답 body — backend `RunStatusSnapshot`
  * (run-status.service.ts `32~40 행`)과 1:1 이며 새 필드를 발명하지 않는다.
@@ -43,6 +67,8 @@ export interface RunStatusSnapshotView {
   active: boolean;
   evaluation: RunAxisStatusView;
   collection: RunAxisStatusView;
+  /** 서버가 시작된 뒤 끝난 실행이 없으면 `null`. 필드가 없는 기존 fixture 와의 호환을 위해 optional. */
+  lastEvaluationRun?: EvaluationRunSummaryView | null;
   /** 서버가 snapshot 을 만든 시각 (ISO-8601 UTC). */
   observedAt: string;
 }
