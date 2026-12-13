@@ -132,7 +132,7 @@ describe('LastEvaluationRunView', () => {
 describe('LastEvaluationRunSection', () => {
   beforeEach(() => useApiResourceMock.mockReset());
 
-  it('/api/run-status 의 lastEvaluationRun 을 표시하고 버튼이 reload 를 부른다 (happy-path)', () => {
+  it('/api/run-status 의 lastEvaluationRun 을 표시하고 버튼이 reload 를 부르며 실패도 전달한다', () => {
     const reload = vi.fn();
     const data = { lastEvaluationRun: INCOMPLETE_RUN };
     useApiResourceMock.mockReturnValue({ data, loading: false, reload });
@@ -142,6 +142,8 @@ describe('LastEvaluationRunSection', () => {
     const view = LastEvaluationRunSection();
     findButtonClick(LastEvaluationRunView(view.props))?.();
     expect(reload).toHaveBeenCalledTimes(1);
+    useApiResourceMock.mockReturnValue({ loading: false, error: 'HTTP 401: 만료', reload });
+    expect(renderToStaticMarkup(<LastEvaluationRunSection />)).toContain('HTTP 401: 만료');
   });
 
   it.each([[[]], [{}], [undefined]])('응답이 %j 여도 값 없음으로 보인다 (negative)', (data) => {
