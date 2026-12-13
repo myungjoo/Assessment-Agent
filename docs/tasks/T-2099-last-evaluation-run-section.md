@@ -2,7 +2,7 @@
 id: T-2099
 title: 관리 화면에 마지막 평가 실행 결과와 저장되지 않은 좌표를 표시한다
 phase: P7
-status: PENDING
+status: DONE
 commitMode: pr
 coversReq: [REQ-008, REQ-040]
 estimatedDiff: 285
