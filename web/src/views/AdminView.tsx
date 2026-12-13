@@ -168,6 +168,7 @@ import LlmProviderConfigList from '../components/LlmProviderConfigList';
 // fetch 를 모른다). backend 계약(P7 @Controller("api/schedules"), ADR-0042)이 shipped 되어
 // defer 사유 해소.
 import SchedulePanel from '../components/SchedulePanel';
+import LastEvaluationRunSection from './LastEvaluationRunSection';
 // T-0886 — P6 deferred wiring 완결(PLAN line120/123). 여섯 번째 패널 ReEvaluationTriggerPanel
 // export 배선. presentational 컴포넌트는 수정 0 으로 default import 만(ADR-0041 Decision 1 —
 // 패널은 fetch 를 모른다). backend 계약(POST /api/schedules/recent-deletion/:personId, Admin+,
@@ -1301,6 +1302,7 @@ function AdminView({
             error={schedulePanelError}
             message={schedulePanelMessage}
           />
+          <LastEvaluationRunSection />
           {/* 재평가 인원 선택 컨트롤(T-0886, T-2080) — 그룹 선택과 무관하게 인원 관리 목록과 같은
               전체 인원(personData)을 옵션으로 노출한다(controlled lift-up — presentational 패널은
               person 선택을 모른다, ADR-0041 Decision 1). 선택된 personId 가 재수집 POST 의 path
