@@ -1,4 +1,4 @@
-import { Logger } from "@nestjs/common";
+import { ConflictException, Logger, NotFoundException } from "@nestjs/common";
 
 import {
   createCronTickHandler,
@@ -34,6 +34,7 @@ function setup() {
       begin: jest.fn(),
       end: jest.fn(),
       recordEvaluationRun: jest.fn(),
+      snapshot: jest.fn(() => ({ evaluation: { active: false } })),
     },
   };
   const runner = new EvaluationTickRunnerService(
@@ -321,5 +322,122 @@ describe("EvaluationTickRunnerService", () => {
     const run = jest.fn(() => new Promise<void>(() => undefined));
     expect(createCronTickHandler({ run })()).toBeUndefined();
     expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  describe("runBackfill", () => {
+    type Deps = ReturnType<typeof setup>;
+    const settle = (): Promise<void> =>
+      new Promise((resolve) => setImmediate(resolve));
+    const WEEKS = [gap(utc("10-11"), "week"), gap(WEEK, "week")];
+    const SKIPPED = { totalWindows: 0, triggeredCount: 0, skipped: true };
+    const ACTIVE = { evaluation: { active: true } };
+    const STARTED = { totalWindows: 52, triggeredCount: 2, skipped: false };
+    // 끝난 52 주 중 2 주가 비어 있는 인원.
+    const ready = (): Deps => {
+      const deps = setup();
+      deps.planner.planUnevaluatedFill.mockResolvedValue({
+        batches: [{ personId: "p1", periods: WEEKS }],
+      });
+      return deps;
+    };
+
+    it("응답을 먼저 돌려주고 끝난 52 주 중 비어 있는 주만 각자 경계와 config id 로 평가한다", async () => {
+      const { runner, planner, resolver, persist, status } = ready();
+      let release: (value: string) => void = () => undefined;
+      resolver.resolveDefaultConfigId.mockReturnValueOnce(
+        new Promise((resolve) => (release = resolve)),
+      );
+      await expect(runner.runBackfill("p1")).resolves.toEqual({
+        personId: "p1",
+        ...STARTED,
+      });
+      expect(persist.generateAndPersistIfCollected).not.toHaveBeenCalled();
+      release("cfg");
+      await settle();
+      const until = [WEEK, utc("10-25")];
+      expect(persist.generateAndPersistIfCollected.mock.calls).toEqual(
+        WEEKS.map((context, i) => [
+          expect.anything(),
+          { since: context.periodStart.toJSON(), until: until[i].toJSON() },
+          { modelId: "cfg" },
+          context,
+        ]),
+      );
+      expect(status.end).toHaveBeenCalledTimes(1);
+      expect(status.recordEvaluationRun).not.toHaveBeenCalled();
+      expect(planner.planUnevaluatedFill).toHaveBeenCalledWith({
+        personIds: ["p1"],
+        period: "week",
+        scope: "aggregate",
+        rangeStart: new Date(utc("10-25").getTime() - 364 * 86_400_000),
+        rangeEnd: utc("10-25"),
+      });
+    });
+
+    it("인원 부재 · 계획 실패는 그대로 전파하고 실행을 시작하지 않는다_n", async () => {
+      const { runner, persons, planner, status } = setup();
+      const missing = new NotFoundException("ghost");
+      persons.findByIdWithIdentities.mockRejectedValueOnce(missing);
+      await expect(runner.runBackfill("p1")).rejects.toBe(missing);
+      planner.planUnevaluatedFill.mockRejectedValueOnce(new Error("db"));
+      await expect(runner.runBackfill("p1")).rejects.toThrow("db");
+      expect(status.begin).not.toHaveBeenCalled();
+    });
+
+    it("식별자 0 개 · 미평가 주 0 개는 각각 skipped 이고 평가를 시작하지 않는다_n", async () => {
+      const { runner, persons, planner, status } = ready();
+      persons.findByIdWithIdentities.mockResolvedValueOnce({
+        serviceIdentities: [],
+      });
+      await expect(runner.runBackfill("p1")).resolves.toMatchObject(SKIPPED);
+      planner.planUnevaluatedFill.mockResolvedValueOnce({ batches: [] });
+      await expect(runner.runBackfill("p1")).resolves.toMatchObject(SKIPPED);
+      expect(status.begin).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["tick 실행 중", ({ runner }: Deps) => void runner.run()],
+      [
+        "다른 평가 활성",
+        ({ status }: Deps) => status.snapshot.mockReturnValue(ACTIVE),
+      ],
+      ["종료 중", ({ runner }: Deps) => void runner.onModuleDestroy()],
+    ])("%s 이면 409 다_n", async (_label, arrange) => {
+      const deps = ready();
+      arrange(deps);
+      await expect(deps.runner.runBackfill("p1")).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+    });
+
+    it("동시 backfill 은 하나만 시작하고 backfill 중 tick 은 실행을 만들지 않는다_n", async () => {
+      const { runner, persons, status } = ready();
+      const results = await Promise.allSettled([
+        runner.runBackfill("p1"),
+        runner.runBackfill("p1"),
+      ]);
+      expect(results.map((r) => r.status)).toEqual(["fulfilled", "rejected"]);
+      await runner.run();
+      expect(persons.findActive).not.toHaveBeenCalled();
+      expect(status.begin).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(["config", "persist"])(
+      "%s 실패는 reject 를 남기지 않고 상태를 풀어 새 실행을 허용한다_n",
+      async (where) => {
+        const { runner, resolver, persist, status } = ready();
+        const failing =
+          where === "config"
+            ? resolver.resolveDefaultConfigId
+            : persist.generateAndPersistIfCollected;
+        failing.mockRejectedValueOnce(new Error("down"));
+        await runner.runBackfill("p1");
+        await settle();
+        expect(status.end).toHaveBeenCalledTimes(1);
+        expect(error).toHaveBeenCalledWith(expect.stringContaining("down"));
+        expect(status.recordEvaluationRun).not.toHaveBeenCalled();
+        await expect(runner.runBackfill("p1")).resolves.toMatchObject(STARTED);
+      },
+    );
   });
 });

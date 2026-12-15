@@ -1,7 +1,12 @@
-// EvaluationTickRunnerService — cron tick 과 manual trigger 가 공유하는 단일 실행 함수
-// (ADR-0042 §Decision 2, README 64 · 72~74 행). 활성 인원의 닫힌 기간 미평가 좌표를
+// EvaluationTickRunnerService — cron tick · manual trigger · 1 년치 backfill 이 공유하는 실행
+// (ADR-0042 §Decision 2, README 50 · 64 · 72~74 행). 활성 인원의 닫힌 기간 미평가 좌표를
 // 기존 경로(planner → generateAndPersistIfCollected)로 순차 평가한다.
-import { Injectable, Logger, type OnModuleDestroy } from "@nestjs/common";
+import {
+  ConflictException,
+  Injectable,
+  Logger,
+  type OnModuleDestroy,
+} from "@nestjs/common";
 
 import type { EvaluationPersistContext } from "../assessment-evaluation/domain/evaluation-result.persist.mapper";
 import { EvaluationUnevaluatedFillPlanner } from "../assessment-evaluation/evaluation-unevaluated-fill-planner.service";
@@ -12,12 +17,17 @@ import { RunStatusService } from "../run-status/run-status.service";
 import type { PersonWithIdentities } from "../user/person.repository";
 import { PersonService } from "../user/person.service";
 
+import type { BackfillRunResult } from "./backfill-runner.service";
+
 // README 61~62 행: 진행 중인 기간은 평가하지 않는다. 일은 최근 7 일, 주 · 월은 직전 1 개.
 const CLOSED_WINDOWS = [
   { period: "day", count: 7 },
   { period: "week", count: 1 },
   { period: "month", count: 1 },
 ];
+// README 50 행: 새 인원의 1 년치 활동 — 끝난 최근 52 주.
+const BACKFILL_WEEKS = 52;
+const BACKFILL_WINDOW = { period: "week", count: BACKFILL_WEEKS };
 
 const emptyTally = () => ({
   evaluated: 0,
@@ -75,6 +85,34 @@ export class EvaluationTickRunnerService implements OnModuleDestroy {
     return this.current;
   }
 
+  /**
+   * 한 인원의 끝난 최근 52 주 중 미평가 주만 평가하는 실행을 시작하고 바로 돌아온다
+   * (다시 부르면 빠진 주만 이어서 채운다). 인원 부재 404, 실행 중 · 종료 중 409.
+   */
+  async runBackfill(personId: string): Promise<BackfillRunResult> {
+    const person = await this.persons.findByIdWithIdentities(personId);
+    const [batch] = await this.planWindow([personId], BACKFILL_WINDOW);
+    const coordinates = batch?.periods ?? [];
+    if (person.serviceIdentities.length === 0 || coordinates.length === 0) {
+      return { personId, totalWindows: 0, triggeredCount: 0, skipped: true };
+    }
+    // 이 검사와 current 대입 사이에 await 를 두지 않는다 (동시 요청 중 하나만 시작).
+    if (
+      this.stopping ||
+      this.current !== null ||
+      this.runStatus.snapshot().evaluation.active
+    ) {
+      throw new ConflictException(
+        "다른 평가 실행이 진행 중이거나 서버가 종료 중입니다. 잠시 뒤 다시 시도해 주세요.",
+      );
+    }
+    this.current = this.executeBackfill(personId, coordinates).finally(() => {
+      this.current = null;
+    });
+    const [totalWindows, triggeredCount] = [BACKFILL_WEEKS, coordinates.length];
+    return { personId, totalWindows, triggeredCount, skipped: false };
+  }
+
   // app 종료 시 새 좌표 진입을 막고 진행 중 좌표까지만 기다린다.
   async onModuleDestroy(): Promise<void> {
     this.stopping = true;
@@ -112,6 +150,26 @@ export class EvaluationTickRunnerService implements OnModuleDestroy {
     }
   }
 
+  // 절대 reject 하지 않는다. ADR-0060 §Decision 6 의 기록 대상이 아니라 기록하지 않는다.
+  private async executeBackfill(
+    personId: string,
+    coordinates: EvaluationPersistContext[],
+  ): Promise<void> {
+    this.runStatus.begin("evaluation");
+    this.tally = emptyTally();
+    try {
+      const configId = await this.resolver.resolveDefaultConfigId();
+      await this.fillPerson(personId, coordinates, configId);
+      this.logger.log(
+        `backfill 완료: personId=${personId} evaluated=${this.tally.evaluated} skipped=${this.tally.skipped} failed=${this.tally.failed}`,
+      );
+    } catch (error) {
+      this.logger.error(`backfill 중단: ${errorMessage(error)}`);
+    } finally {
+      this.runStatus.end("evaluation");
+    }
+  }
+
   // 관측 기록 실패가 run() 의 절대 reject 안 함 계약을 깨지 않게 한다.
   private recordRun(): void {
     try {
@@ -133,32 +191,45 @@ export class EvaluationTickRunnerService implements OnModuleDestroy {
   ): Promise<Map<string, EvaluationPersistContext[]>> {
     const now = new Date();
     const gaps = new Map<string, EvaluationPersistContext[]>();
-    for (const { period, count } of CLOSED_WINDOWS) {
-      const rangeEnd = getKstPeriodRangeByPeriod(period, now).start;
-      let rangeStart = rangeEnd;
-      for (let i = 0; i < count; i += 1) {
-        const lastMs = new Date(rangeStart.getTime() - 1);
-        rangeStart = getKstPeriodRangeByPeriod(period, lastMs).start;
-      }
+    for (const window of CLOSED_WINDOWS) {
       try {
-        const plan = await this.planner.planUnevaluatedFill({
+        for (const { personId, periods } of await this.planWindow(
           personIds,
-          period,
-          scope: "aggregate",
-          rangeStart,
-          rangeEnd,
-        });
-        for (const { personId, periods } of plan.batches) {
+          window,
+          now,
+        )) {
           gaps.set(personId, [...(gaps.get(personId) ?? []), ...periods]);
         }
       } catch (error) {
         this.tally.failed += 1;
         this.logger.error(
-          `미평가 계획 실패: period=${period} — ${errorMessage(error)}`,
+          `미평가 계획 실패: period=${window.period} — ${errorMessage(error)}`,
         );
       }
     }
     return gaps;
+  }
+
+  // 진행 중 기간을 뺀 직전 count 개 기간의 미평가 좌표. 계획 실패는 그대로 던진다.
+  private async planWindow(
+    personIds: string[],
+    { period, count }: { period: string; count: number },
+    now = new Date(),
+  ) {
+    const rangeEnd = getKstPeriodRangeByPeriod(period, now).start;
+    let rangeStart = rangeEnd;
+    for (let i = 0; i < count; i += 1) {
+      const lastMs = new Date(rangeStart.getTime() - 1);
+      rangeStart = getKstPeriodRangeByPeriod(period, lastMs).start;
+    }
+    const plan = await this.planner.planUnevaluatedFill({
+      personIds,
+      period,
+      scope: "aggregate",
+      rangeStart,
+      rangeEnd,
+    });
+    return plan.batches;
   }
 
   private async fillPerson(

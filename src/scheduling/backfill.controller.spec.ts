@@ -10,7 +10,7 @@
 //     반환 형상 pass-through + service-throw propagation 으로 cover.
 //
 // 4 describe block:
-//   1. Unit-level (controller-only, mocked BackfillRunnerService) — routing /
+//   1. Unit-level (controller-only, mocked TickRunner) — routing /
 //      runBackfill 호출 인자(personId) / 두 결과(skipped false/true) pass-through /
 //      예외(NotFoundException + 일반 reject) propagation.
 //   2. Integration-level (createNestApplication + supertest) — 202 + body wire +
@@ -18,9 +18,9 @@
 //   3. RBAC guard integration — JwtAuthGuard / RolesGuard 의 통과/거부 분기 overrideGuard.
 //   4. real RolesGuard escalation — 실 escalation 매핑 (User 403 / Admin·SuperAdmin 202).
 //
-// BackfillRunnerService 는 jest.fn() mock 으로 주입하므로 실 triggerCollection·실
-// buildBackfillPlan·실 timer 가 동작하지 않는다(runner 자체가 mock).
+// TickRunner 는 jest.fn() mock 이라 실 평가 · 실 timer 가 동작하지 않는다.
 import {
+  ConflictException,
   NotFoundException,
   UnauthorizedException,
   type ExecutionContext,
@@ -33,11 +33,9 @@ import request from "supertest";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
 import { RolesGuard } from "../auth/roles.guard";
 
-import {
-  BackfillRunnerService,
-  type BackfillRunResult,
-} from "./backfill-runner.service";
+import type { BackfillRunResult } from "./backfill-runner.service";
 import { BackfillController } from "./backfill.controller";
+import { EvaluationTickRunnerService as TickRunner } from "./evaluation-tick-runner.service";
 
 const PERSON_ID = "person-1";
 
@@ -57,16 +55,16 @@ const SKIPPED_RESULT: BackfillRunResult = {
   skipped: true,
 };
 
-// BackfillRunnerService mock factory — runBackfill jest.fn() 1개.
+// TickRunner mock factory — runBackfill jest.fn() 1개.
 function buildRunnerMock(): {
-  runner: BackfillRunnerService;
+  runner: TickRunner;
   runnerMock: { runBackfill: jest.Mock };
 } {
   const runnerMock = {
     runBackfill: jest.fn(),
   };
   return {
-    runner: runnerMock as unknown as BackfillRunnerService,
+    runner: runnerMock as unknown as TickRunner,
     runnerMock,
   };
 }
@@ -146,7 +144,7 @@ describe("BackfillController (unit)", () => {
 
 // -----------------------------------------------------------------------
 // Integration — supertest 로 실제 HTTP 응답 status / body wire 검증.
-// BackfillRunnerService 는 mocked, RBAC guard 는 통과 mock override.
+// TickRunner 는 mocked, RBAC guard 는 통과 mock override.
 // R-112 — 202 + body wire + 위임(personId 일치) + path param pass-through +
 // service 4xx/5xx propagate.
 // -----------------------------------------------------------------------
@@ -159,7 +157,7 @@ describe("BackfillController (HTTP integration)", () => {
 
     const moduleRef: TestingModule = await Test.createTestingModule({
       controllers: [BackfillController],
-      providers: [{ provide: BackfillRunnerService, useValue: runnerMock }],
+      providers: [{ provide: TickRunner, useValue: runnerMock }],
     })
       // RBAC guard 는 통과 mock override — 본 block 은 status/body wire 가 책임.
       .overrideGuard(JwtAuthGuard)
@@ -221,6 +219,16 @@ describe("BackfillController (HTTP integration)", () => {
       .expect(404);
   });
 
+  it("POST backfill — 다른 평가 실행 중 ConflictException 시 409 (negative)", async () => {
+    runnerMock.runBackfill.mockRejectedValueOnce(
+      new ConflictException("다른 평가 실행이 진행 중"),
+    );
+
+    await request(app.getHttpServer())
+      .post(`/api/schedules/backfill/${PERSON_ID}`)
+      .expect(409);
+  });
+
   it("POST backfill — runBackfill 일반 reject 시 500 으로 표면화 (negative — 삼키지 않음)", async () => {
     runnerMock.runBackfill.mockRejectedValueOnce(new Error("backfill 실패"));
 
@@ -260,7 +268,7 @@ describe("BackfillController (RBAC guard integration)", () => {
     runnerMock = { runBackfill: jest.fn() };
     const moduleRef: TestingModule = await Test.createTestingModule({
       controllers: [BackfillController],
-      providers: [{ provide: BackfillRunnerService, useValue: runnerMock }],
+      providers: [{ provide: TickRunner, useValue: runnerMock }],
     })
       .overrideGuard(JwtAuthGuard)
       .useValue(opts.jwt)
@@ -348,10 +356,7 @@ describe("BackfillController (real RolesGuard escalation 분기)", () => {
     runnerMock = { runBackfill: jest.fn() };
     const moduleRef: TestingModule = await Test.createTestingModule({
       controllers: [BackfillController],
-      providers: [
-        { provide: BackfillRunnerService, useValue: runnerMock },
-        RolesGuard,
-      ],
+      providers: [{ provide: TickRunner, useValue: runnerMock }, RolesGuard],
     })
       .overrideGuard(JwtAuthGuard)
       .useValue(makeAllowingJwtGuard("actor-1", actorRole))
