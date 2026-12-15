@@ -2,7 +2,7 @@
 id: T-2100
 title: 신규 인원 1 년치 backfill 이 빈 평가 대신 실제 평가를 저장하게 한다
 phase: P7
-status: PENDING
+status: DONE
 commitMode: pr
 coversReq: [REQ-027, REQ-034]
 estimatedDiff: 290
