@@ -1,20 +1,6 @@
-// schedules-backfill.e2e-spec.ts — POST /api/schedules/backfill/:personId 의 HTTP contract
-// + RBAC tier enforce + idempotency 분기 e2e (T-1958, REQ-027 "신규 인원 1년치 평가 1회").
-// assessment-collection-trigger.e2e-spec.ts(T-0275) 패턴 1:1 mirror.
-//
-// 책임: BackfillController(202 pass-through) → BackfillRunnerService(skip 단축 회로 · 52
-// window 순차 · fail-fast) → AssessmentBackfillChecker(직전 Assessment 존재 proxy) 의 실
-// 배선(scheduling.module.ts)을 end-to-end 로 고정한다. 단위 분기는 각 service spec 책임.
-//
-// no-network 전략(ADR-0031 §3/§5 — 실 token·실 네트워크 0):
-//   - 202 happy 는 **빈 serviceIdentities Person** 으로 seed → 각 window 의 triggerCollection
-//     이 빈 spec 을 만들어 GithubAdapter/ConfluenceAdapter fetch 가 0 회 호출된다.
-//   - skip / 401 / 403 / 404 는 adapter 도달 전(단축 회로·guard·404 throw)에 종료 → 역시 0.
-//   - 따라서 mock override 를 도입하지 않는다(현행 계약 고정만).
-//
-// 실 DB 전략(ADR-0004): createAuthenticatedE2EApp 가 AppModule 부트스트랩 + actor seed,
-// PrismaService 가 실 connection. afterEach(truncateAll) + afterAll(close + $disconnect).
-// 로컬 DATABASE_URL 부재 시 CI 의 pnpm test:e2e(R-113) 에서만 실행된다.
+// schedules-backfill.e2e-spec.ts — POST /api/schedules/backfill/:personId 의 HTTP 계약 · RBAC · 실제
+// 평가 경로 배선 e2e (T-1958 · T-2100, REQ-027). 실 network 0 — 식별자 있는 인원은 LLM 설정 없이
+// 불러 수집 전에 끝나고, 나머지는 실행 전에 끝난다. 실 DB(ADR-0004), CI 의 pnpm test:e2e 에서 실행.
 import type { INestApplication } from "@nestjs/common";
 import request from "supertest";
 
@@ -26,20 +12,8 @@ import {
 } from "../helpers/auth-e2e-helper";
 import { truncateAll } from "../helpers/db-truncate";
 
-// BackfillRunResult 4 필수 key — 202 응답이 모두 노출(skip / 정상 양쪽 동일 shape).
-const RESULT_FIELDS = [
-  "personId",
-  "totalWindows",
-  "triggeredCount",
-  "skipped",
-] as const;
-
-// runner 기본 window 수(DEFAULT_WEEKS = 52, 1년치).
+// runner 의 계획 범위 — 끝난 최근 52 주(1년치).
 const EXPECTED_WINDOWS = 52;
-
-// 52 window 순차 처리(각 window 당 Person 조회 + since 도출 + Assessment 생성)는 jest
-// 기본 5s 를 넘긴다. 실 DB round trip 여유를 둔 명시 timeout.
-const BACKFILL_TIMEOUT_MS = 120_000;
 
 const backfillUrl = (personId: string): string =>
   `/api/schedules/backfill/${personId}`;
@@ -68,70 +42,44 @@ describe("E2E: POST /api/schedules/backfill/:personId (T-1958, REQ-027)", () => 
     await prisma.$disconnect();
   });
 
+  // 백그라운드 평가 실행이 끝날 때까지(최대 10 초) GET /api/run-status 를 본다.
+  async function waitIdle(): Promise<void> {
+    for (let i = 0; i < 200; i += 1) {
+      const response = await request(app.getHttpServer())
+        .get("/api/run-status")
+        .set("Cookie", userCookie);
+      if (response.body.evaluation.active === false) return;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error("backfill 실행이 10 초 안에 끝나지 않았다");
+  }
+
   afterEach(async () => {
+    await waitIdle();
     await truncateAll(prisma);
   });
 
-  // 평가 대상 Person seed — serviceIdentities 없이(빈 relation) 생성해 no-network 경로를
-  // 만든다. "Person" TRUNCATE ... CASCADE 가 Assessment 까지 함께 비운다(db-truncate).
-  async function seedPerson(): Promise<{ id: string }> {
+  // "Person" TRUNCATE ... CASCADE 가 Assessment · ServiceIdentity 까지 함께 비운다.
+  async function seedPerson(withIdentity = false): Promise<{ id: string }> {
     return prisma.person.create({
       data: {
         fullName: "백필대상",
         email: `backfill-${Date.now()}-${Math.random()}@example.test`,
+        ...(withIdentity && {
+          serviceIdentities: {
+            create: [{ service: "github", externalId: "backfill-kim" }],
+          },
+        }),
       },
     });
   }
 
-  // -- happy 202 (Admin, 신규 인원 → 52 window 전수 실행) --
+  // T-2100 regression: 옛 구현은 LLM 평가 없이 점수 0 · 빈 평가문 row 52 건을 만들었다.
 
-  it(
-    "Admin 쿠키 + 신규 Person 시 202 + BackfillRunResult 4 key(skipped false, 52/52) + Assessment 52 건(week/aggregate) 영속 (authed happy)",
-    async () => {
-      const person = await seedPerson();
-
-      const response = await request(app.getHttpServer())
-        .post(backfillUrl(person.id))
-        .set("Cookie", adminCookie)
-        .send();
-
-      expect(response.status).toBe(202);
-      expect(response.headers["content-type"]).toMatch(/application\/json/);
-      RESULT_FIELDS.forEach((f) => expect(response.body).toHaveProperty(f));
-      expect(response.body.personId).toBe(person.id);
-      expect(response.body.skipped).toBe(false);
-      expect(response.body.totalWindows).toBe(EXPECTED_WINDOWS);
-      expect(response.body.triggeredCount).toBe(EXPECTED_WINDOWS);
-
-      // 실 DB 에 주 단위 Assessment 가 52 건 생성되고 전부 week/aggregate 계약을 따른다.
-      const created = await prisma.assessment.findMany({
-        where: { personId: person.id },
-      });
-      expect(created).toHaveLength(EXPECTED_WINDOWS);
-      expect(created.every((a) => a.period === "week")).toBe(true);
-      expect(created.every((a) => a.scope === "aggregate")).toBe(true);
-    },
-    BACKFILL_TIMEOUT_MS,
-  );
-
-  // -- 분기 cover: idempotency skip(직전 Assessment 존재 → 단축 회로) --
-
-  it("직전 Assessment 1 건 존재 시 202 + skipped true(0/0) + Assessment 건수 불변 (branch — AssessmentBackfillChecker skip)", async () => {
-    const person = await seedPerson();
-    // AssessmentBackfillChecker 가 true 판정하도록 직전 Assessment 를 직접 1 건 seed
-    // (52 건 재실행 대신 최소 seed 로 러닝타임 절약).
-    await prisma.assessment.create({
-      data: {
-        personId: person.id,
-        period: "week",
-        scope: "aggregate",
-        periodStart: new Date("2026-01-05T00:00:00.000Z"),
-        difficulty: "medium",
-        contributionScore: 0,
-        volume: 0,
-        narrative: "",
-      },
-    });
+  it("Admin 쿠키 + 식별자 있는 인원 시 202 + 52/52 시작, LLM 설정이 없으면 Assessment 0 건 (happy + regression)", async () => {
+    await prisma.llmDefaultProvider.deleteMany();
+    await prisma.llmProviderConfig.deleteMany();
+    const person = await seedPerson(true);
 
     const response = await request(app.getHttpServer())
       .post(backfillUrl(person.id))
@@ -139,13 +87,33 @@ describe("E2E: POST /api/schedules/backfill/:personId (T-1958, REQ-027)", () => 
       .send();
 
     expect(response.status).toBe(202);
-    RESULT_FIELDS.forEach((f) => expect(response.body).toHaveProperty(f));
-    expect(response.body.skipped).toBe(true);
-    // skip 응답이 triggeredCount 를 부풀리지 않는다(0 이 아닌 값 금지, negative (iii)).
-    expect(response.body.triggeredCount).toBe(0);
-    expect(response.body.totalWindows).toBe(0);
-    // 추가 생성 0 — 기존 1 건 그대로.
-    expect(await prisma.assessment.count()).toBe(1);
+    expect(response.body).toEqual({
+      personId: person.id,
+      totalWindows: EXPECTED_WINDOWS,
+      triggeredCount: EXPECTED_WINDOWS,
+      skipped: false,
+    });
+
+    await waitIdle();
+    expect(await prisma.assessment.count()).toBe(0);
+  });
+
+  it("식별자 없는 인원 시 202 + skipped true(0/0) + Assessment 0 건 (branch)", async () => {
+    const person = await seedPerson();
+
+    const response = await request(app.getHttpServer())
+      .post(backfillUrl(person.id))
+      .set("Cookie", adminCookie)
+      .send();
+
+    expect(response.status).toBe(202);
+    expect(response.body).toEqual({
+      personId: person.id,
+      totalWindows: 0,
+      triggeredCount: 0,
+      skipped: true,
+    });
+    expect(await prisma.assessment.count()).toBe(0);
   });
 
   // -- 401 (인증 부재) negative --
