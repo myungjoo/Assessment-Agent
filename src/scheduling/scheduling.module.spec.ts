@@ -3,8 +3,7 @@
 // 를 공급 → CronScheduleService 가 정상 resolve 됨을 검증한다. forRoot 누락 시
 // 주입 실패(SchedulerRegistry provider 부재)로 module 생성이 reject 됨을 negative 로 박제.
 //
-// T-0419(P7 ⑤ slice 2): SchedulingModule 이 BackfillRunnerService 의 의존
-// CollectionTriggerService 를 공급하기 위해 AssessmentCollectionModule 을 import 하면서,
+// T-0419(P7 ⑤ slice 2): SchedulingModule 이 AssessmentCollectionModule 등을 import 하면서,
 // 그 module 의 전이 의존(UserModule → repository → PrismaService 등)이 함께 들어온다.
 // PrismaService 는 @Global() PersistenceModule 이 export 하므로 본 spec 도 그 module 을
 // 함께 import 하고, PrismaService 의 super() 부작용(PrismaClient 생성/connect)은 jest.mock
@@ -77,7 +76,7 @@ import { Test } from "@nestjs/testing";
 import { PersistenceModule } from "../persistence/persistence.module";
 
 // eslint-disable-next-line import/first
-import { BackfillRunnerService } from "./backfill-runner.service";
+import { BackfillController } from "./backfill.controller";
 // eslint-disable-next-line import/first
 import { CronScheduleService } from "./cron-schedule.service";
 // eslint-disable-next-line import/first
@@ -97,27 +96,13 @@ describe("SchedulingModule", () => {
     await moduleRef.close();
   });
 
-  it("BackfillRunnerService 가 resolve 된다 — AssessmentCollectionModule import 로 CollectionTriggerService 주입이 닫힌다 (happy, T-0419)", async () => {
+  it("BackfillController 가 resolve 된다 — EvaluationTickRunnerService 주입이 module 안에서 닫힌다 (happy, T-2101)", async () => {
     const moduleRef = await Test.createTestingModule({
       imports: [ScheduleModule.forRoot(), PersistenceModule, SchedulingModule],
     }).compile();
 
-    const runner = moduleRef.get(BackfillRunnerService);
-    expect(runner).toBeInstanceOf(BackfillRunnerService);
-
-    await moduleRef.close();
-  });
-
-  it("BackfillRunnerService 가 sentinel 로 override 되어도 compile 한다 (exports 등록 정합, T-0419)", async () => {
-    const sentinel = { __sentinel: "backfill-runner-override" };
-    const moduleRef = await Test.createTestingModule({
-      imports: [ScheduleModule.forRoot(), PersistenceModule, SchedulingModule],
-    })
-      .overrideProvider(BackfillRunnerService)
-      .useValue(sentinel)
-      .compile();
-
-    expect(moduleRef.get(BackfillRunnerService)).toBe(sentinel);
+    const controller = moduleRef.get(BackfillController);
+    expect(controller).toBeInstanceOf(BackfillController);
 
     await moduleRef.close();
   });
