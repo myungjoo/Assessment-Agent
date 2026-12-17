@@ -2,7 +2,7 @@
 id: T-2101
 title: 쓰이지 않는 backfill 판정자와 옛 runner 의 module 등록을 걷어낸다
 phase: P7
-status: PENDING
+status: DONE
 commitMode: pr
 coversReq: [REQ-027]
 estimatedDiff: 220
