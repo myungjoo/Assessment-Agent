@@ -2,7 +2,7 @@
 id: T-2102
 title: BackfillRunResult 를 평가 실행 runner 로 옮기고 옛 BackfillRunnerService 를 삭제한다
 phase: P7
-status: PENDING
+status: DONE
 commitMode: pr
 coversReq: [REQ-027]
 estimatedDiff: 410
