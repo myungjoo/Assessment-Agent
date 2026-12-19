@@ -18,8 +18,10 @@ import { JwtAuthGuard } from "../auth/jwt-auth.guard";
 import { Roles } from "../auth/roles.decorator";
 import { RolesGuard } from "../auth/roles.guard";
 
-import type { BackfillRunResult } from "./backfill-runner.service";
-import { EvaluationTickRunnerService } from "./evaluation-tick-runner.service";
+import {
+  type BackfillRunResult,
+  EvaluationTickRunnerService,
+} from "./evaluation-tick-runner.service";
 
 @Controller("api/schedules")
 export class BackfillController {
