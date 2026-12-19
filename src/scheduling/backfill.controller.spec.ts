@@ -33,9 +33,11 @@ import request from "supertest";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
 import { RolesGuard } from "../auth/roles.guard";
 
-import type { BackfillRunResult } from "./backfill-runner.service";
 import { BackfillController } from "./backfill.controller";
-import { EvaluationTickRunnerService as TickRunner } from "./evaluation-tick-runner.service";
+import {
+  type BackfillRunResult,
+  EvaluationTickRunnerService as TickRunner,
+} from "./evaluation-tick-runner.service";
 
 const PERSON_ID = "person-1";
 

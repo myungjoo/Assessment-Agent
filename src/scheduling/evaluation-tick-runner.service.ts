@@ -17,7 +17,17 @@ import { RunStatusService } from "../run-status/run-status.service";
 import type { PersonWithIdentities } from "../user/person.repository";
 import { PersonService } from "../user/person.service";
 
-import type { BackfillRunResult } from "./backfill-runner.service";
+// BackfillRunResult — runBackfill 의 반환 요약 (POST /api/schedules/backfill/:personId 202 본문).
+// 평가는 백그라운드로 진행되므로 시작 시점의 요약만 담는다.
+export interface BackfillRunResult {
+  personId: string;
+  // 대상 기간 길이(끝난 최근 52 주). skipped 면 0.
+  totalWindows: number;
+  // 이번에 평가를 시작한 미평가 주 수. skipped 면 0.
+  triggeredCount: number;
+  // 식별자가 없거나 미평가 주가 없어 실행하지 않았으면 true.
+  skipped: boolean;
+}
 
 // README 61~62 행: 진행 중인 기간은 평가하지 않는다. 일은 최근 7 일, 주 · 월은 직전 1 개.
 const CLOSED_WINDOWS = [
