@@ -2,7 +2,7 @@
 id: T-2103
 title: 쓰이지 않는 backfill-plan helper 와 옛 backfill 배선을 걷어낸다
 phase: P7
-status: PENDING
+status: DONE
 commitMode: pr
 coversReq: [REQ-027]
 estimatedDiff: 215
