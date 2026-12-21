@@ -10,7 +10,6 @@
 // (T-0414 §Out of Scope — AppModule import).
 import { Module } from "@nestjs/common";
 
-import { AssessmentCollectionModule } from "../assessment-collection/assessment-collection.module";
 import { AssessmentEvaluationModule } from "../assessment-evaluation/assessment-evaluation.module";
 import { LlmModule } from "../llm/llm.module";
 import { RunStatusModule } from "../run-status/run-status.module";
@@ -37,18 +36,10 @@ const cronTickHandlerProvider = {
 };
 
 @Module({
-  // AssessmentCollectionModule import — T-0419 에서 옛 backfill runner 의 의존으로 들어왔다.
-  // 그 runner 는 T-2101 에서 등록 해제됐고, 이 import 가 아직 필요한지는 후속 slice 에서 본다.
   // Evaluation · User · Llm · RunStatus 는 EvaluationTickRunnerService 의 의존이다.
   // 모두 scheduling 을 참조하지 않는 단방향이라 forwardRef 불요.
   // ScheduleModule.forRoot()(전역, app.module.ts)는 그대로 재import 하지 않는다.
-  imports: [
-    AssessmentCollectionModule,
-    AssessmentEvaluationModule,
-    UserModule,
-    LlmModule,
-    RunStatusModule,
-  ],
+  imports: [AssessmentEvaluationModule, UserModule, LlmModule, RunStatusModule],
   // BackfillController(T-0421, P7 ⑤ slice 2 후속 b) — manual backfill REST 진입점.
   // T-2100 부터 providers 에 있는 EvaluationTickRunnerService 를 inject 받아 runBackfill 을
   // 호출한다(새 provider 0 — controller 등록만). cron endpoint 와 별도 controller 로
@@ -64,7 +55,7 @@ const cronTickHandlerProvider = {
     RecentDeletionController,
   ],
   // EvaluationTickRunnerService — cron tick 평가와 신규 인원 1년치 backfill(runBackfill,
-  // T-2100) 을 함께 맡는다. 옛 BackfillRunnerService 와 그 판정자는 T-2101 에서 등록 해제.
+  // T-2100) 을 함께 맡는다.
   providers: [
     CronScheduleService,
     EvaluationTickRunnerService,
