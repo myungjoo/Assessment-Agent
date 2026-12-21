@@ -7,7 +7,7 @@
 // 일 경계 산출은 반드시 period-boundary.ts 의 KST helper 에 위임한다 (ADR-0039
 // §Decision5 — boundary 계산 single source, hardcoded +09:00 산술 금지). 본 파일은
 // startOfKstDay / getKstPeriodRange("daily", ...) 를 재사용하고 자체 경계 snap 을
-// 두지 않는다 (backfill-plan.ts 와 동형).
+// 두지 않는다.
 import {
   getKstPeriodRange,
   PeriodRange,
