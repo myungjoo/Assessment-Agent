@@ -2,7 +2,7 @@
 id: T-2104
 title: 삭제된 옛 backfill 파일을 가리키는 현행 문서 5 개를 runBackfill 기준으로 고친다
 phase: P7
-status: PENDING
+status: DONE
 commitMode: direct
 coversReq: [REQ-027]
 estimatedDiff: 30
