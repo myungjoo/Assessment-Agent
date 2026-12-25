@@ -2,7 +2,7 @@
 id: T-2105
 title: requirements.md 의 REQ-027 행을 현행 runBackfill 구현 기준으로 1 회 재판정한다
 phase: P7
-status: PENDING
+status: DONE
 commitMode: direct
 coversReq: [REQ-027]
 estimatedDiff: 6
