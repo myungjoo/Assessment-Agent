@@ -2,7 +2,7 @@
 id: T-2106
 title: requirements.md 의 REQ-031 행에서 낡은 scheduler 서술과 dedup 좌표를 현행 구현 기준으로 정정한다
 phase: P7
-status: PENDING
+status: DONE
 commitMode: direct
 coversReq: [REQ-031]
 estimatedDiff: 6
