@@ -2,7 +2,7 @@
 id: T-2107
 title: 관리 화면에서 선택한 인원의 1 년치 평가를 시작하는 버튼을 붙인다
 phase: P7
-status: PENDING
+status: DONE
 commitMode: pr
 coversReq: [REQ-027]
 estimatedDiff: 285
