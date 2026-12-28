@@ -2,7 +2,7 @@
 id: T-2108
 title: frontend-api-contract.md 의 낡은 스케줄 gap 서술을 지우고 스케줄 · 1 년치 평가 소비 행을 적는다
 phase: P7
-status: PENDING
+status: DONE
 commitMode: direct
 coversReq: [REQ-027, REQ-039, REQ-040, REQ-041]
 estimatedDiff: 20
@@ -50,3 +50,6 @@ issue-still-relevant 확인 (main `544efc40`): `src/scheduling/` 에 `@Controlle
 `implementer` (doc-only `direct` — tester 면제, CLAUDE.md §3.2 R-110)
 
 ## Follow-ups
+
+- frontend-api-contract.md §3.3 "재평가 batch" 행과 §5 2 번이 아직 "미구현" 으로 적혀 있다 (api.md 107 행 · 176 행은 다른 route 로 구현됐다고 적음) — 낡은 서술 정정 direct task 후보.
+- §4 RBAC 표 Admin 행에 스케줄 · 1 년치 평가가 빠져 있다 — 같은 doc-sync stream 의 direct task 후보.
