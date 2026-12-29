@@ -13,7 +13,7 @@
 - P6 4 화면 ([PLAN.md](../PLAN.md) Phase P6) 이 소비하는 기존 `/api/*` endpoint 를 화면 단위로 매핑.
 - 인증 cookie ([ADR-0008](../decisions/ADR-0008-auth-credential-type.md)) 의 frontend 측 소비 패턴 (저장 안 함 / 자동 동반 / 401 → refresh).
 - R-78 (REQ-042) "평가 진행 중 시각화 보호" 배너의 데이터 소스 — `GET /api/run-status` ([ADR-0060](../decisions/ADR-0060-evaluation-run-status-endpoint.md), T-1846 shipped) 로 **해소됨**.
-- P6 가 필요로 하나 **아직 미구현인 endpoint (gap)** 목록 — backend 선행 task 후보 (현재 §5 의 3 항목 — 실행 상태 조회와 스케줄 endpoint 는 shipped 되어 목록에서 빠졌다).
+- P6 가 필요로 하나 **아직 미구현인 endpoint (gap)** 목록 — backend 선행 task 후보 (현재 §5 의 2 항목 — 실행 상태 조회와 스케줄 endpoint 는 shipped 되어, 평가 batch 는 다른 route 로 옮겨 구현돼 목록에서 빠졌다).
 
 본 문서가 **하지 않는 것** (범위 밖):
 
@@ -78,7 +78,7 @@ REQ-038 의 핵심 — 이름/ID/지표별 sort·filter + 일/주/월 시계열.
 | 스케줄 (cron 주기 지정 · 즉시 1 회 평가) | `GET/PUT /api/schedules` `DELETE /api/schedules/:name` `POST /api/schedules/trigger` | Admin+ | 소비처 `web/src/views/adminScheduleRunners.ts` (`SCHEDULES_PATH` · `SCHEDULE_TRIGGER_PATH`) · `useAdminSchedule.ts` — 화면은 GET · PUT · trigger 를 부르고 DELETE 는 아직 부르지 않는다. 동적 registry 는 [ADR-0042](../decisions/ADR-0042-nestjs-schedule-adoption.md) |
 | 최근 N 일 재수집 | `POST/GET /api/schedules/recent-deletion/:personId` | Admin+ | 소비처 `ReEvaluationTriggerPanel` — POST 202 로 시작하고 GET 으로 상태를 조회한다 |
 | 1 년치 평가 시작 | `POST /api/schedules/backfill/:personId` | Admin+ | 202 · 소비처 `web/src/views/BackfillTriggerSection.tsx` (T-2107) — 확인 단계를 거친 뒤 POST 하고, 미평가 주가 없으면 `skipped` 결과를 표시한다 |
-| **재평가 batch (bulk delete·reeval·reset)** | `DELETE /api/assessments` `POST /api/assessments/reeval` `…/reset` | Admin+ | **미구현 — P5 (UC-06 batch), api.md** |
+| **재평가 batch (bulk delete·reeval·reset)** | `DELETE /api/assessments` `POST /api/assessments/reeval` `…/reset` | Admin+ | 이 세 path 와 `POST /api/assessments/run` 은 never-built 이고, 기능은 다른 route 로 옮겨 구현됐다 ([api.md](api.md) `106~109 행`) — `POST /api/assessment-collection/collect` · `POST /api/schedules/recent-deletion/:personId` · `POST /api/assessment-evaluation/unevaluated-fill-run` · `POST /api/assessment-evaluation/period` 의 `reevaluate`. 이 중 `unevaluated-fill-run` 은 화면 소비처가 아직 없다 |
 
 ### 3.4 평가 진행 중 시각화 보호 배너 (R-78 / REQ-042) ([PLAN.md](../PLAN.md) P6 118 행)
 
@@ -88,6 +88,7 @@ ADR-0040 §6 의 결정 — frontend 가 (a) 평가 실행 상태를 조회해 �
 | --- | --- | --- |
 | 전역 경고 배너 토글 | `GET /api/run-status` ([api.md](api.md) §5) | **shipped** (tier `User+`) — [web/src/api/runStatus.ts](../../web/src/api/runStatus.ts) helper 를 [web/src/AppShell.tsx](../../web/src/AppShell.tsx) 가 5 초 주기로 polling (탭 비가시 시 중단) 해 응답의 `active` 를 `EvaluationGuardBanner` 의 `active` prop 으로 내려보낸다. T-1846 · T-1848 · T-1849 박제 |
 | 배너 중 조회 (기존 자료) | §3.2 의 GET endpoint 그대로 | shipped |
+| 마지막 평가 실행 | `GET /api/run-status` 응답의 `lastEvaluationRun` ([ADR-0060](../decisions/ADR-0060-evaluation-run-status-endpoint.md) `§Decision 6`) | **shipped** (tier `User+`) — [web/src/views/LastEvaluationRunSection.tsx](../../web/src/views/LastEvaluationRunSection.tsx) (T-2099) 가 관리 화면 (`AdminView.tsx`) 에 mount 돼 `RUN_STATUS_PATH` 를 `useApiResource` 로 조회하고, 조회 실패를 화면에 드러낸다. 값은 서버 메모리에만 있어 재시작하면 `null` 로 돌아간다 |
 
 ADR-0040 §6 이 예고한 "부재 시 backend task 선행" 은 T-1841 ~ T-1846 chain 으로 실제 집행됐다. 이제 endpoint shape 는 [ADR-0060](../decisions/ADR-0060-evaluation-run-status-endpoint.md) `§Decision 2`, RBAC `User+` 는 `§Decision 3`, polling 5 초 · 탭 비가시 중단은 `§Decision 5` 가 정본이다 (다중 인스턴스에서의 false-negative 한계도 같은 절에 박제).
 
@@ -97,18 +98,17 @@ ADR-0040 §6 이 예고한 "부재 시 backend task 선행" 은 T-1841 ~ T-1846 
 | --- | --- |
 | Public | 로그인 / 첫 user 셋업 |
 | User | 로그인 + 대시보드 조회 (sort/filter/시계열) + 본인 권한부족 audit + 비밀번호 self 변경 |
-| Admin | User 전부 + Admin 패널 (인원/그룹/LLM/수집·평가 trigger/export·import/instance grant) |
+| Admin | User 전부 + Admin 패널 (인원/그룹/LLM/수집·평가 trigger/export·import/instance grant/스케줄/최근 N 일 재수집/1 년치 평가 시작/마지막 평가 실행) |
 | SuperAdmin | Admin 전부 + user 등급 변경 |
 
 frontend 는 `GET /api/auth/me` 의 role 로 메뉴/라우트를 게이트하되, 실제 강제는 backend guard 가 한다 (frontend 게이트는 UX 편의 + 2차 방어). [api.md](api.md) §3 의 `SuperAdmin ⊇ Admin ⊇ User ⊇ Public` escalation 을 그대로 반영.
 
 ## 5. P6 가 필요로 하나 미구현인 endpoint (gap — backend 선행 후보)
 
-본 절은 P6 화면이 요구하나 현재 [api.md](api.md) 기준 **미구현/deferred** 인 endpoint 를 박제한다. 각 항목은 frontend impl 전 backend task 가 선행돼야 하며, **frontend 가 임의로 신설하지 않는다** (ADR-0040 §2 경계 — `src/` 미접촉). 우선순위/scope 는 별도 planner 판단. 과거 `1번` 항목이던 "평가/수집 실행 상태 조회" 는 `GET /api/run-status` shipped (§3.4) 로 해소돼 목록에서 제거됐고, 잔여 4 항목을 `1~4` 로 재번호했다 (T-1850). 이어 3 번이던 "스케줄 (cron 주기 지정)" 도 `/api/schedules` endpoint shipped (§3.3) 로 제거하고 `1~3` 으로 다시 번호 붙였다 (T-2108).
+본 절은 P6 화면이 요구하나 현재 [api.md](api.md) 기준 **미구현/deferred** 인 endpoint 를 박제한다. 각 항목은 frontend impl 전 backend task 가 선행돼야 하며, **frontend 가 임의로 신설하지 않는다** (ADR-0040 §2 경계 — `src/` 미접촉). 우선순위/scope 는 별도 planner 판단. 과거 `1번` 항목이던 "평가/수집 실행 상태 조회" 는 `GET /api/run-status` shipped (§3.4) 로 해소돼 목록에서 제거됐고, 잔여 4 항목을 `1~4` 로 재번호했다 (T-1850). 이어 3 번이던 "스케줄 (cron 주기 지정)" 도 `/api/schedules` endpoint shipped (§3.3) 로 제거하고 `1~3` 으로 다시 번호 붙였다 (T-2108). 2 번이던 "평가 batch" 도 네 path 가 never-built 이고 기능은 다른 route 로 옮겨 구현됐으므로 (§3.3) 제거하고 `1~2` 로 다시 번호 붙였다 (T-2109).
 
 1. **집단·전체·filter 인원 aggregate 조회** — REQ-038 의 "집단·전체·filter 인원 단위 시각화" (§3.2). 현 personId 단위 조회로는 N-fan-out + client 집계가 필요 — 100~200 명 규모에서 REQ-048 (3초) 위반 징후 시 backend aggregate endpoint 선행.
-2. **평가 batch (manual trigger / bulk delete / reeval / reset)** — `POST /api/assessments/run`, `DELETE /api/assessments`, `POST /api/assessments/reeval`, `POST /api/assessments/reset` 는 api.md 가 **P5 (UC-06 batch) 미구현 deferred** 로 박제. Admin 패널 (§3.3) 의 재평가 UX 가 의존.
-3. **dashboard sort/filter/window 고도화** — `GET /api/assessments` 는 plain CRUD (api.md) — 대량 데이터에서 server-side sort/filter/pagination 이 필요해질 수 있음. 초기엔 client-side 로 대응, REQ-048 위반 시 backend 확장.
+2. **dashboard sort/filter/window 고도화** — `GET /api/assessments` 는 plain CRUD (api.md) — 대량 데이터에서 server-side sort/filter/pagination 이 필요해질 수 있음. 초기엔 client-side 로 대응, REQ-048 위반 시 backend 확장.
 
 ## 6. 다음 단계 (ADR-0040 flip 후)
 

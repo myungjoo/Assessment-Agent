@@ -2,7 +2,7 @@
 id: T-2109
 title: frontend-api-contract.md 의 낡은 재평가 batch gap 을 지우고 §4 Admin 행 · 마지막 평가 실행 행을 맞춘다
 phase: P7
-status: PENDING
+status: DONE
 commitMode: direct
 coversReq: [REQ-037, REQ-040, REQ-041, REQ-042]
 estimatedDiff: 16
@@ -58,3 +58,5 @@ issue-still-relevant 확인 (main `327a1fec`):
 `implementer` (doc-only `direct` 라 tester 는 면제된다, CLAUDE.md §3.2 R-110)
 
 ## Follow-ups
+
+- `POST /api/assessment-evaluation/unevaluated-fill-run` 을 화면에서 부르는 곳이 없다 — `web/` 소비처 배선 slice 후보 (pr).
