@@ -170,6 +170,7 @@ import LlmProviderConfigList from '../components/LlmProviderConfigList';
 import SchedulePanel from '../components/SchedulePanel';
 import LastEvaluationRunSection from './LastEvaluationRunSection';
 import BackfillTriggerSection from './BackfillTriggerSection';
+import UnevaluatedFillSection from './UnevaluatedFillSection';
 // T-0886 — P6 deferred wiring 완결(PLAN line120/123). 여섯 번째 패널 ReEvaluationTriggerPanel
 // export 배선. presentational 컴포넌트는 수정 0 으로 default import 만(ADR-0041 Decision 1 —
 // 패널은 fetch 를 모른다). backend 계약(POST /api/schedules/recent-deletion/:personId, Admin+,
@@ -1344,6 +1345,11 @@ function AdminView({
           />
           {/* 1 년치 평가 시작(T-2107, REQ-027) — 재평가 패널과 위 "재평가 인원 선택" <select> 를 같이 쓴다. */}
           <BackfillTriggerSection
+            personId={selectedPersonId}
+            personName={personOptions.find((person) => person.id === selectedPersonId)?.name}
+          />
+          {/* 평가 안 된 구간 찾기(T-2110, REQ-037) — 위 "재평가 인원 선택" <select> 를 같이 쓴다. */}
+          <UnevaluatedFillSection
             personId={selectedPersonId}
             personName={personOptions.find((person) => person.id === selectedPersonId)?.name}
           />
