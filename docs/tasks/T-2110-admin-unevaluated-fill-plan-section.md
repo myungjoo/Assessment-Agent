@@ -2,7 +2,7 @@
 id: T-2110
 title: 관리 화면에서 선택한 인원의 평가 안 된 구간을 찾아 보여 준다
 phase: P7
-status: PENDING
+status: DONE
 commitMode: pr
 coversReq: [REQ-037]
 estimatedDiff: 275
